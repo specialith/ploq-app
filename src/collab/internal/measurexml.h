@@ -10,6 +10,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QString>
 
 #include "engraving/types/types.h"
 
@@ -32,8 +33,18 @@ struct MeasureRange {
 //! Widens the area an edit (or undo/redo) changed to whole measures.
 //! Falls back to the whole score when the change has no usable position.
 MeasureRange measureRangeForChanges(engraving::Score* score, const engraving::ScoreChanges& changes);
-//! Widens r so no tie crosses its edges (ties to notes outside it would be lost on paste).
-void extendOverTies(engraving::Score* score, MeasureRange& r);
+//! Widens r so no tie or slur crosses its edges (ones reaching outside it would be lost on paste).
+void extendOverTiesAndSlurs(engraving::Score* score, MeasureRange& r);
+
+//! Inside `range`, does every part hold the same music as the full score (chords, rests, durations,
+//! pitches, ties)? Edits are pasted into the full score only and the parts follow through their links;
+//! when one doesn't, `why` says where (and the edit can't be trusted).
+bool partsMatchScore(engraving::Score* score, const MeasureRange& range, QString* why);
+
+//! Points every slur in `range`, in the full score and in each part, at the chord or rest at its ends.
+//! A paste, and MuseScore's own duration changes, can leave a part's copy of a slur attached to
+//! something no longer in that part (seen: select all + shorter notes on a slur starting on a rest).
+void reanchorSlurs(engraving::Score* score, const MeasureRange& range);
 
 //! Writes the measures in `range` as clipboard-format XML (<StaffList>),
 //! ignoring the user's selection filter so nothing is left out.

@@ -20,7 +20,11 @@ update prompt for every user).
    The tagged run repeats the builds. **The macos-sign job then waits for you**: open the run on GitHub
    and approve the `mac-signing` environment (Review deployments). It signs with the Developer ID and
    notarizes; the release job then attests every file and creates the GitHub Release with
-   `Ploq-x.y.z-Setup.exe`, `Ploq-x.y.z.msi`, `Ploq-x.y.z.dmg`, `Ploq-x.y.z-x86_64.AppImage`.
+   `Ploq-x.y.z-Setup.exe`, `Ploq-x.y.z.msi`, `Ploq-x.y.z.dmg`, `Ploq-x.y.z-x86_64.AppImage`, plus
+   `Ploq-x.y.z-linux-x86_64.tar.gz` (the AppImage's AppDir as a folder) and `Ploq-x.y.z-source.tar.gz`
+   (builds with no git and no network: the public files, the revision, and the third-party sources CMake
+   downloads, in `offline-deps/`) for packagers (Flatpak, distributions). The update feed (step 4)
+   doesn't need them.
 4. Get and check them:
    ```
    gh release download vx.y.z -R specialith/ploq-app
@@ -51,6 +55,7 @@ Linux (WSL distro `PloqBuild`):
 ```
 cd /root/ploq && git checkout --detach && git fetch -f /mnt/c/ms main:release-main && git checkout release-main
 nice -n 19 bash tools/collab/linux/build_appimage.sh        # -> build-appimage/Ploq-x.y.z-x86_64.AppImage
+bash tools/collab/linux/release_archives.sh                 # -> build-appimage/Ploq-x.y.z-source.tar.gz, -linux-x86_64.tar.gz
 ```
 (From Git Bash on Windows, prefix `wsl` commands that use /mnt/c paths with `MSYS_NO_PATHCONV=1`.)
 Smoke test: `MU_QT_QPA_PLATFORM=offscreen ./Ploq-x.y.z-x86_64.AppImage --appimage-extract-and-run` stays up.

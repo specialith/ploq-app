@@ -11,6 +11,7 @@
 #include <climits>
 
 #include <QBuffer>
+#include <QCryptographicHash>
 #include <QClipboard>
 #include <QMessageBox>
 #include <QPushButton>
@@ -105,6 +106,8 @@ CollabSyncService* CollabSyncService::active()
     return s_activeService;
 }
 
+static QString qaScriptPath(); // below, with startQaScriptOnce
+
 void CollabSyncService::init()
 {
 #ifdef Q_OS_MACOS
@@ -159,6 +162,29 @@ void CollabSyncService::init()
     } else {
         m_room = envOr("COLLAB_ROOM", "default");
     }
+#ifdef MUSE_APP_UNSTABLE
+    // QA scripts (COLLAB_AUTOBOT, development builds only): switch the open tab to the first part, or back
+    // to the full score, as clicking the tab would - so a test can edit while a part is showing.
+    if (!qaScriptPath().isEmpty()) {
+        dispatcher()->reg(this, "ploq-qa-open-part", [this]() {
+            const notation::IMasterNotationPtr master = globalContext()->currentMasterNotation();
+            if (!master || master->excerpts().empty()) {
+                LOGW() << "collab: QA open part: no parts";
+                return;
+            }
+            const notation::INotationPtr part = master->excerpts().front()->notation();
+            master->setExcerptIsOpen(part, true);
+            globalContext()->setCurrentNotation(part);
+            LOGI() << "collab: QA opened part \"" << part->name() << "\"";
+        });
+        dispatcher()->reg(this, "ploq-qa-open-score", [this]() {
+            if (const notation::IMasterNotationPtr master = globalContext()->currentMasterNotation()) {
+                globalContext()->setCurrentNotation(master->notation());
+                LOGI() << "collab: QA back to the full score";
+            }
+        });
+    }
+#endif
     m_name = envOr("COLLAB_NAME", QString("Player %1").arg(pid));
     // Never blue (MuseScore's own selection colour): CursorLayer::safeColor
     // swaps a blue-ish or missing colour for a palette one.
@@ -217,6 +243,11 @@ void CollabSyncService::init()
     m_retryApplyTimer.setSingleShot(true);
     m_retryApplyTimer.setInterval(25);
     QObject::connect(&m_retryApplyTimer, &QTimer::timeout, [this]() { processRemoteQueue(); });
+    // An edit isn't applied the moment its message is read: the socket hands over every message it
+    // has in one go (hundreds when catching up), and applying them together is one layout, not one each.
+    m_applySoonTimer.setSingleShot(true);
+    m_applySoonTimer.setInterval(0);
+    QObject::connect(&m_applySoonTimer, &QTimer::timeout, [this]() { processRemoteQueue(); });
 
     m_flushTimer.setSingleShot(true);
     m_flushTimer.setInterval(100);
@@ -488,6 +519,27 @@ void CollabSyncService::connectToProject(const CollabAccount::Project& project)
     m_structureSeq = 0;
     m_structureEditId = -1;
     m_othersInRoom = 0;
+
+    // Reopening our own saved copy of this room's score: if the file is still exactly what it was when
+    // it had the room's edits up to #N (and no unsaved changes were restored into it), catch up from #N
+    // like after a lost connection, instead of downloading the whole score and opening it again.
+    // If the room has moved on past what it keeps (its log was compacted), the server sends the
+    // whole score anyway.
+    if (project.syncSeq >= 0 && !project.syncHash.isEmpty() && m_account) {
+        const project::INotationProjectPtr open = globalContext()->currentProject();
+        const QString path = open && !open->path().empty() ? open->path().toQString() : QString();
+        if (!path.isEmpty() && !open->needSave().val && m_account->rememberedProject(path).room == project.room) {
+            QFile file(path);
+            if (file.open(QIODevice::ReadOnly)
+                && QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha1).toHex())
+                == project.syncHash) {
+                m_synced = true;
+                m_lastSeq = project.syncSeq;
+                m_structureSeq = project.syncStructSeq;
+                LOGI() << "collab: our copy has the room's edits up to #" << m_lastSeq << "; catching up from there";
+            }
+        }
+    }
     connectToServer();
 }
 
@@ -699,6 +751,7 @@ void CollabSyncService::deinit()
     }
     m_reconnectTimer.stop();
     m_retryApplyTimer.stop();
+    m_applySoonTimer.stop();
     if (m_socket) {
         m_socket->disconnect();
         m_socket->close();
@@ -787,6 +840,7 @@ void CollabSyncService::onConnected()
     m_caughtUp = false; // until the welcome (local relay) or "synced" (server)
     m_streamSeq = -1;   // known again once we ask to catch up (onWelcomeSync)
     m_gapResyncs = 0;
+    m_wholeScoreResyncs = 0;
     QJsonObject join {
         { "type", "join" },
         { "name", m_name },
@@ -837,7 +891,11 @@ void CollabSyncService::onTextMessage(const QString& text)
         edit.structSeq = msg.value("structSeq").toInt(-1);
         edit.baseSeq = msg.value("baseSeq").toInt(-1);
         m_remoteQueue.push_back(std::move(edit));
-        processRemoteQueue();
+        if (!m_applySoonTimer.isActive()) {
+            // Catching up (after joining or a lost connection): hold them until the room says that was
+            // everything ("synced"), at most half a second, and apply the lot in one go.
+            m_applySoonTimer.start(m_caughtUp ? 0 : 500);
+        }
     } else if (type == "selection") {
         m_cursors.onRemoteSelection(msg);
     } else if (type == "cursor") {
@@ -924,6 +982,10 @@ void CollabSyncService::onTextMessage(const QString& text)
         m_synced = true;
         m_caughtUp = true;
         LOGI() << "collab: caught up with the room (edit #" << msg.value("seq").toInt() << ")";
+        if (!m_remoteQueue.empty()) {
+            m_applySoonTimer.stop();
+            processRemoteQueue(); // the replayed edits, held until now; sends ours after them
+        }
         flushOutbox(); // after the replayed edits are applied (processRemoteQueue flushes then)
         startQaScriptOnce();
     } else if (type == "snapshot-request") {
@@ -938,6 +1000,17 @@ void CollabSyncService::onTextMessage(const QString& text)
             // (held in the outbox) go out marked with it.
             m_structureEditId = -1;
             m_structureSeq = msg.value("seq").toInt();
+            // Edits the room put before it, held while it was on its way, aren't in the score we sent,
+            // which everyone else now reloads: they lose them, so we drop them too.
+            const int before = static_cast<int>(m_remoteQueue.size());
+            m_remoteQueue.erase(std::remove_if(m_remoteQueue.begin(), m_remoteQueue.end(),
+                                               [this](const RemoteEdit& e) { return e.seq < m_structureSeq; }),
+                                m_remoteQueue.end());
+            if (const int dropped = before - static_cast<int>(m_remoteQueue.size()); dropped > 0) {
+                LOGW() << "collab: dropped " << dropped << " edit(s) the room put before our structural change #"
+                       << m_structureSeq << " (the score we sent doesn't have them)";
+            }
+            processRemoteQueue();
             flushOutbox();
         }
     } else if (type == "snapshot-saved") {
@@ -1275,6 +1348,9 @@ void CollabSyncService::openRoomFile(int attempt)
             return;
         }
         file.close();
+        // The file is the room's score as of edit #m_lastSeq (the snapshot's baseSeq).
+        recordSyncPoint(m_roomFilePath, QString::fromLatin1(QCryptographicHash::hash(m_roomFileData,
+                                                                                     QCryptographicHash::Sha1).toHex()));
         m_roomFileData.clear();
     }
 
@@ -1392,6 +1468,15 @@ void CollabSyncService::onMasterNotationChanged()
 
     m_masterNotation = globalContext()->currentMasterNotation();
     m_notation = m_masterNotation ? m_masterNotation->notation() : nullptr;
+
+    if (const project::INotationProjectPtr p = globalContext()->currentProject(); p && m_saveHooked.lock() != p) {
+        m_saveHooked = p;
+        p->saveComplited().onReceive(this, [this](const muse::io::path_t& path, project::SaveMode mode) {
+            if (mode == project::SaveMode::Save || mode == project::SaveMode::SaveAs) {
+                onProjectSaved(path.toQString());
+            }
+        });
+    }
     m_cursors.setScore(m_masterNotation ? m_masterNotation->masterScore() : nullptr);
     m_structure = scoreStructure(m_masterNotation ? m_masterNotation->masterScore() : nullptr);
     m_ownEdits.clear(); // a different score (or the room's copy of it) now
@@ -1471,6 +1556,15 @@ void CollabSyncService::onLocalChanges(const notation::ScoreChanges& changes)
         return;
     }
     const bool structureChanged = !prevStructure.isEmpty() && m_structure != prevStructure;
+
+    // MuseScore's own edits can leave a part's slur hanging on a chord or rest no longer in that part
+    // (select all + shorter notes, with a slur that starts on a rest): fix that before it travels or
+    // a later edit trips over it. Only the slurs' end pointers change; the music is the same.
+    if (!structureChanged && !score->masterScore()->excerpts().empty()) {
+        if (const MeasureRange touched = measureRangeForChanges(score, changes); touched.isValid()) {
+            reanchorSlurs(score, touched);
+        }
+    }
 
     // Can't send yet (offline, still catching up after a reconnect, or our
     // structural change has no number yet): remember the measures;
@@ -1662,9 +1756,18 @@ bool CollabSyncService::isLocalUserBusy() const
 
 void CollabSyncService::processRemoteQueue()
 {
+    // Every edit waiting goes in together: one undo step, one layout and one redraw, not one each.
+    // A late joiner replays hundreds of edits; one at a time, each relaid the score. (If one of them
+    // doesn't apply, applyRemoteEdits undoes the batch and applies them one by one, as before.)
+    static constexpr size_t MAX_BATCH = 200;
     while (!m_remoteQueue.empty()) {
         if (m_waitingForRoomScore) {
             return; // released by onMasterNotationChanged once the room's score is open
+        }
+        if (m_structureEditId >= 0) {
+            // Our structural change (the whole score) is on its way: an edit the room puts before it
+            // isn't in that score, so applying it here would leave only us with it. Released by its ack.
+            return;
         }
         if (!m_masterNotation) {
             m_remoteQueue.clear();
@@ -1674,49 +1777,63 @@ void CollabSyncService::processRemoteQueue()
             m_retryApplyTimer.start(); // try again shortly
             return;
         }
-        const RemoteEdit edit = std::move(m_remoteQueue.front());
-        m_remoteQueue.pop_front();
-        if (edit.structSeq >= 0 && edit.structSeq < m_structureSeq) {
-            // Made before a structural change its sender hadn't seen yet: its
-            // measure positions are out of date. Everyone drops it (the sender's
-            // own copy lost it in the reload), so all copies stay the same.
-            LOGW() << "collab: dropped edit #" << edit.seq << " from " << edit.from
-                   << ": made before the structure change (#" << m_structureSeq << ")";
-            continue;
+        std::vector<RemoteEdit> batch;
+        while (!m_remoteQueue.empty() && batch.size() < MAX_BATCH) {
+            RemoteEdit edit = std::move(m_remoteQueue.front());
+            m_remoteQueue.pop_front();
+            if (edit.structSeq >= 0 && edit.structSeq < m_structureSeq) {
+                // Made before a structural change its sender hadn't seen yet: its
+                // measure positions are out of date. Everyone drops it (the sender's
+                // own copy lost it in the reload), so all copies stay the same.
+                LOGW() << "collab: dropped edit #" << edit.seq << " from " << edit.from
+                       << ": made before the structure change (#" << m_structureSeq << ")";
+                continue;
+            }
+            m_structureSeq = std::max(m_structureSeq, edit.structSeq); // joiners learn it from later edits
+            if (!edit.range.isValid()) {
+                continue;
+            }
+            batch.push_back(std::move(edit));
         }
-        m_structureSeq = std::max(m_structureSeq, edit.structSeq); // joiners learn it from later edits
-        applyRemoteEdit(edit);
+        if (!batch.empty()) {
+            applyRemoteEdits(batch);
+        }
     }
     pruneOwnEdits();
     flushOutbox(); // offline edits wait until we have everyone else's
 }
 
-void CollabSyncService::applyRemoteEdit(const RemoteEdit& edit)
+void CollabSyncService::applyRemoteEdits(const std::vector<RemoteEdit>& edits)
 {
     Score* score = m_masterNotation->masterScore();
-    if (!edit.range.isValid()) {
-        return;
-    }
 
-    // Last write wins: our own edits the room puts after this one (or hasn't
-    // numbered yet: it will, after this one) are already in our score, and
-    // this one would wipe them. From the first that overlaps it, they go back
-    // on top, in order - which is what everyone else ends up with.
-    std::vector<const OwnEdit*> reapply;
-    for (const OwnEdit& e : m_ownEdits) {
-        const bool after = e.seq < 0 || e.seq > edit.seq;
-        if (after && (!reapply.empty() || rangesOverlap(e.range, edit.range))) {
-            reapply.push_back(&e);
-        }
-    }
-    // Ours it replaces without its sender having seen them: say so.
-    if (edit.baseSeq >= 0) {
+    // Last write wins: our own edits the room puts after an incoming one (or hasn't
+    // numbered yet: it will, after it) are already in our score, and it would wipe
+    // them. From the first that overlaps it, they go back on top, in order - which
+    // is what everyone else ends up with.
+    std::vector<std::vector<const OwnEdit*> > reapply(edits.size());
+    for (size_t i = 0; i < edits.size(); ++i) {
         for (const OwnEdit& e : m_ownEdits) {
-            if (e.seq > edit.baseSeq && e.seq < edit.seq && rangesOverlap(e.range, edit.range)) {
-                notifyReplaced(edit, e);
-                break;
+            const bool after = e.seq < 0 || e.seq > edits[i].seq;
+            if (after && (!reapply[i].empty() || rangesOverlap(e.range, edits[i].range))) {
+                reapply[i].push_back(&e);
             }
         }
+    }
+    auto sayReplaced = [&](size_t i) {
+        // Ours it replaces without its sender having seen them: say so.
+        const RemoteEdit& edit = edits[i];
+        if (edit.baseSeq >= 0) {
+            for (const OwnEdit& e : m_ownEdits) {
+                if (e.seq > edit.baseSeq && e.seq < edit.seq && rangesOverlap(e.range, edit.range)) {
+                    notifyReplaced(edit, e);
+                    break;
+                }
+            }
+        }
+    };
+    if (edits.size() == 1) {
+        sayReplaced(0);
     }
 
     // pasteStaff moves the selection to the pasted measures. Remember where
@@ -1727,7 +1844,12 @@ void CollabSyncService::applyRemoteEdit(const RemoteEdit& edit)
         auto in = [&](const MeasureRange& r) {
             return t >= r.tickFrom && t < r.tickTo && staff >= r.staffFrom && staff < r.staffTo;
         };
-        return in(edit.range) || std::any_of(reapply.begin(), reapply.end(), [&](const OwnEdit* e) { return in(e->range); });
+        for (size_t i = 0; i < edits.size(); ++i) {
+            if (in(edits[i].range) || std::any_of(reapply[i].begin(), reapply[i].end(), [&](const OwnEdit* e) { return in(e->range); })) {
+                return true;
+            }
+        }
+        return false;
     };
 
     bool listSelectionSurvives = true;
@@ -1751,11 +1873,33 @@ void CollabSyncService::applyRemoteEdit(const RemoteEdit& edit)
     // Swap the measures in as one undo step.
     m_applyingRemote = true;
     m_notation->undoStack()->prepareChanges(muse::TranslatableString::untranslatable("Edit by collaborator"));
-    bool ok = applyMeasures(score, edit.range, edit.xml);
-    for (const OwnEdit* e : reapply) {
-        if (ok && !applyMeasures(score, e->range, e->xml)) {
-            LOGW() << "collab: could not put our edit " << e->editId << " back on top of edit #" << edit.seq;
-            ok = false;
+    bool ok = true;
+    for (size_t i = 0; ok && i < edits.size(); ++i) {
+        ok = applyMeasures(score, edits[i].range, edits[i].xml);
+        for (const OwnEdit* e : reapply[i]) {
+            if (ok && !applyMeasures(score, e->range, e->xml)) {
+                LOGW() << "collab: could not put our edit " << e->editId << " back on top of edit #" << edits[i].seq;
+                ok = false;
+            }
+        }
+    }
+    // The paste goes into the full score; the parts follow through their links. If a part didn't,
+    // keeping the edit would leave it out of step with its score (the state a later edit crashed in,
+    // adding a tie the part had no chord for): undo it and fetch the room's whole score instead.
+    QString partsProblem;
+    bool partsBroken = false;
+    if (ok && !score->masterScore()->excerpts().empty()) {
+        for (size_t i = 0; !partsBroken && i < edits.size(); ++i) {
+            partsBroken = !partsMatchScore(score, edits[i].range, &partsProblem);
+            for (const OwnEdit* e : reapply[i]) {
+                if (!partsBroken) {
+                    partsBroken = !partsMatchScore(score, e->range, &partsProblem);
+                }
+            }
+            if (partsBroken) {
+                LOGW() << "collab: edit #" << edits[i].seq << " from " << edits[i].from << ": " << partsProblem;
+                ok = false;
+            }
         }
     }
     if (ok) {
@@ -1782,19 +1926,119 @@ void CollabSyncService::applyRemoteEdit(const RemoteEdit& edit)
         }
     }
 
+    if (!ok && edits.size() > 1) {
+        // One of them didn't go in, and the whole batch was undone: apply them one at a time
+        // instead, so the rest still land (as when edits arrive one by one).
+        LOGW() << "collab: " << edits.size() << " edits didn't apply as one step; applying them one by one";
+        for (const RemoteEdit& edit : edits) {
+            if (m_waitingForRoomScore) {
+                break; // one couldn't be applied safely: the room's whole score is on its way, with the rest
+            }
+            applyRemoteEdits({ edit });
+        }
+        return;
+    }
+
     m_notation->interaction()->selectionChanged().notify();
     m_notation->notationChanged().notify(); // endCmd alone doesn't trigger a redraw
 
-    m_lastSeq = std::max(m_lastSeq, edit.seq);
-    m_structure = scoreStructure(score); // a remote edit can't change it, but keep the baseline exact
-    if (ok) {
-        const qint64 latency = edit.sentAtMs > 0 ? nowMs() - edit.sentAtMs : -1;
-        LOGI() << "collab: applied edit #" << edit.seq << " from " << edit.from
-               << " (ticks " << edit.range.tickFrom << "-" << edit.range.tickTo
-               << ", staves " << edit.range.staffFrom << "-" << edit.range.staffTo
-               << "), latency " << latency << " ms"
-               << (reapply.empty() ? "" : QString(", %1 of ours put back on top").arg(reapply.size()).toStdString());
-    } else {
-        LOGW() << "collab: could not apply edit #" << edit.seq << " from " << edit.from;
+    for (size_t i = 0; i < edits.size(); ++i) {
+        if (ok && edits.size() > 1) {
+            sayReplaced(i);
+        }
+        m_lastSeq = std::max(m_lastSeq, edits[i].seq);
     }
+    m_structure = scoreStructure(score); // a remote edit can't change it, but keep the baseline exact
+    for (size_t i = 0; i < edits.size(); ++i) {
+        const RemoteEdit& edit = edits[i];
+        if (ok) {
+            const qint64 latency = edit.sentAtMs > 0 ? nowMs() - edit.sentAtMs : -1;
+            LOGI() << "collab: applied edit #" << edit.seq << " from " << edit.from
+                   << " (ticks " << edit.range.tickFrom << "-" << edit.range.tickTo
+                   << ", staves " << edit.range.staffFrom << "-" << edit.range.staffTo
+                   << "), latency " << latency << " ms"
+                   << (reapply[i].empty() ? "" : QString(", %1 of ours put back on top").arg(reapply[i].size()).toStdString());
+        } else {
+            LOGW() << "collab: could not apply edit #" << edit.seq << " from " << edit.from;
+        }
+    }
+    if (!ok) {
+        // Only a single edit gets here (a batch that fails is retried one by one above). Everyone else
+        // has it: without it ours now differs. A slow, correct reload beats carrying on.
+        const RemoteEdit& edit = edits.front();
+        resyncWholeScore(partsBroken ? partsProblem : QString("edit #%1 from %2 could not be applied").arg(edit.seq).arg(edit.from));
+    }
+    if (ok && edits.size() > 1) {
+        LOGI() << "collab: applied " << edits.size() << " edits as one step";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Warm rejoin: our saved copy of the room's score, and which room edit it has
+// ---------------------------------------------------------------------------
+
+void CollabSyncService::onProjectSaved(const QString& path)
+{
+    // Only a save that holds exactly the room's score as of #m_lastSeq counts: caught up, nothing
+    // of ours unsent or unnumbered, nothing received but not applied. Any other save changes the
+    // file, so the point recorded before no longer matches it and the next open downloads again.
+    if (!m_accountsMode || !m_serverKeepsScores || m_room.isEmpty() || !m_connected || !m_synced || !m_caughtUp
+        || m_waitingForRoomScore || !m_remoteQueue.empty() || !m_outbox.empty() || m_outboxStructure
+        || m_structureEditId >= 0) {
+        return;
+    }
+    if (std::any_of(m_ownEdits.begin(), m_ownEdits.end(), [](const OwnEdit& e) { return e.seq < 0; })) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    recordSyncPoint(path, QString::fromLatin1(QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha1).toHex()));
+}
+
+void CollabSyncService::recordSyncPoint(const QString& path, const QString& sha1)
+{
+    if (!m_account || m_room.isEmpty() || path.isEmpty() || sha1.isEmpty()) {
+        return;
+    }
+    CollabAccount::Project p = m_account->rememberedProject(path);
+    if (p.room != m_room) {
+        return; // not this room's score
+    }
+    p.syncSeq = m_lastSeq;
+    p.syncStructSeq = m_structureSeq;
+    p.syncHash = sha1;
+    m_account->rememberProject(path, p);
+    LOGI() << "collab: our copy of the room's score has its edits up to #" << m_lastSeq;
+}
+
+//! Our copy can't be trusted any more (an edit couldn't be applied, or the parts stopped matching the
+//! score): start again from the room's saved score and the edits after it, as a late joiner does. A few
+//! times per connection at most, so an edit that always fails can't keep us reloading. The local relay
+//! keeps no score to start again from: say so once instead.
+void CollabSyncService::resyncWholeScore(const QString& why)
+{
+    if (!m_serverKeepsScores) {
+        LOGW() << "collab: out of sync with the room (" << why << "); the local relay has no score to reload";
+        if (!m_outOfSyncWarned) {
+            m_outOfSyncWarned = true;
+            showToast(ToastKind::Warning, "Out of sync",
+                      "A collaborator's edit couldn't be applied safely, so your copy may now differ from theirs.");
+        }
+        return;
+    }
+    if (m_wholeScoreResyncs >= 3) {
+        LOGW() << "collab: out of sync with the room (" << why << "); already reloaded 3 times on this connection";
+        return;
+    }
+    if (m_waitingForRoomScore) {
+        return; // a reload is on its way already
+    }
+    ++m_wholeScoreResyncs;
+    LOGI() << "collab: downloading the room's score again (" << why << ")";
+    m_streamSeq = -1;   // known again from the score that comes back
+    m_caughtUp = false; // our changes wait in the outbox until then
+    m_waitingForRoomScore = true;
+    sendJson(QJsonObject { { "type", "sync" }, { "sinceSeq", -1 } });
 }

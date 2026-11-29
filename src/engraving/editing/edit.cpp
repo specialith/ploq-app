@@ -7034,6 +7034,15 @@ void Score::undoAddElement(EngravingItem* element, bool addToLinkedStaves, bool 
                     break;
                 }
             }
+            // COLLAB: a tie whose start chord has no copy in this staff (a part that no longer matches its
+            // score) skips just this staff. Below, the tie branch would return with its linked clone already
+            // made and linked but never added: the score's tie then pointed at a tie in no score, and the
+            // next edit of it crashed (seen after the "ASSERT c1" warnings).
+            if (element->isTie() && toTie(element)->startNote()
+                && !findLinkedChord(toTie(element)->startNote()->chord(), score->staff(staffIdx))) {
+                LOGW() << "undoAddElement: no linked chord for a tie in staff " << staffIdx << " of " << score->name();
+                continue;
+            }
             ne = element->linkedClone();
             ne->setScore(score);
             ne->setSelected(false);

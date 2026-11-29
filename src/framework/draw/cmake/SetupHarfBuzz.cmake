@@ -37,6 +37,12 @@ endif()
 # If not MUE_COMPILE_USE_SYSTEM_HARFBUZZ, or if it was not found,
 # download and build harfbuzz
 
+# COLLAB: a Ploq source archive carries the extracted source (offline-deps/harfbuzz, tools/collab/PloqOfflineDeps.cmake)
+if (PLOQ_HARFBUZZ_SOURCE_DIR)
+    set(local_path ${PLOQ_HARFBUZZ_SOURCE_DIR})
+    message(STATUS "HarfBuzz source: ${local_path}/harfbuzz")
+else()
+
 set(REMOTE_ROOT_URL https://raw.githubusercontent.com/musescore/muse_deps/legacy)
 set(remote_url ${REMOTE_ROOT_URL}/harfbuzz/12.3.0)
 set(local_path ${PROJECT_BINARY_DIR}/_deps/harfbuzz)
@@ -51,6 +57,8 @@ include(${local_path}/harfbuzz.cmake)
 
 # func from ${name}.cmake)
 cmake_language(CALL harfbuzz_Populate ${remote_url} ${local_path} "source" "" "")
+
+endif()
 
 set(HB_HAVE_FREETYPE ON)
 

@@ -39,6 +39,7 @@
 #include "converterutils.h"
 
 #include "log.h"
+#include "muse_framework_config.h" // COLLAB: MUSE_APP_UNSTABLE (PLOQ_QA_MAKE_PARTS)
 
 using namespace mu::converter;
 using namespace mu::project;
@@ -224,6 +225,17 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
                 return saveRegion(notationProject, std::get<ConvertRegionJson>(target.value()), out);
             }
 
+#ifdef MUSE_APP_UNSTABLE
+            // COLLAB: dev builds only (tools/collab/qa-auto/parts_fixture.py): PLOQ_QA_MAKE_PARTS=1 saves the
+            // score with a part for every instrument, as "Parts > Open all" would, so QA fixtures can have parts.
+            if (qEnvironmentVariable("PLOQ_QA_MAKE_PARTS") == "1") {
+                IMasterNotationPtr master = notationProject->masterNotation();
+                ExcerptNotationList all = master->excerpts();
+                const ExcerptNotationList potential = master->potentialExcerpts();
+                all.insert(all.end(), potential.begin(), potential.end());
+                master->setExcerpts(all);
+            }
+#endif
             return notationProject->save(out);
         }
 

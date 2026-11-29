@@ -34,6 +34,13 @@ public:
         QString projectId;
         QString room;
         QString title;
+        // Our saved copy of the room's score, when it was last known to be exactly the room's score
+        // as of room edit #syncSeq (structure #syncStructSeq), and the file's SHA-1 then. Reopening
+        // that unchanged file catches up from there instead of downloading the whole score again.
+        // syncSeq -1: not known.
+        int syncSeq = -1;
+        int syncStructSeq = 0;
+        QString syncHash;
     };
 
     //! Why a call failed. `code` is the server's machine-readable reason

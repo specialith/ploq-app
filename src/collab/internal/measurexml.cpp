@@ -6,11 +6,14 @@
 #include "measurexml.h"
 
 #include <algorithm>
+#include <charconv>
+#include <list>
 #include <climits>
 #include <set>
 #include <utility>
 
 #include <QCryptographicHash>
+#include <QStringList>
 #include <QXmlStreamReader>
 
 #include "engraving/dom/part.h"
@@ -23,6 +26,9 @@
 #include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/tie.h"
+#include "engraving/dom/spanner.h"
+#include "engraving/dom/excerpt.h"
+#include "engraving/editing/addremoveelement.h"
 #include "engraving/dom/select.h"
 #include "engraving/dom/selectionfilter.h"
 #include "engraving/rw/xmlreader.h"
@@ -45,6 +51,19 @@ static MeasureRange wholeScore(Score* score)
     r.staffFrom = 0;
     r.staffTo = score->nstaves();
     return r;
+}
+
+//! The full-score staff an object belongs to. Edits also change the linked copies in the parts, and a
+//! part counts its staves from 0: read as full-score staves, a cello edit claimed every staff from the
+//! flute down, so it rewrote (and cut the slurs of) staves nobody touched.
+static staff_idx_t fullScoreStaff(Score* score, const EngravingItem* item)
+{
+    if (item->score() == score) {
+        return item->staffIdx();
+    }
+    const Staff* staff = item->staff();
+    const Staff* main = staff ? staff->findLinkedInScore(score) : nullptr;
+    return main ? main->idx() : muse::nidx;
 }
 
 MeasureRange measureRangeForChanges(Score* score, const ScoreChanges& changes)
@@ -85,7 +104,7 @@ MeasureRange measureRangeForChanges(Score* score, const ScoreChanges& changes)
         addTick(item->tick().ticks());
         const bool barWide = item->isMeasureBase() || item->isSegment() || item->isSystem() || item->isPage();
         if (!barWide && item->track() != muse::nidx) {
-            addStaff(item->staffIdx());
+            addStaff(fullScoreStaff(score, item));
         }
     }
 
@@ -122,15 +141,17 @@ MeasureRange measureRangeForChanges(Score* score, const ScoreChanges& changes)
         r.staffFrom = minStaff;
         r.staffTo = std::min(maxStaff + 1, score->nstaves());
     }
-    extendOverTies(score, r);
+    extendOverTiesAndSlurs(score, r);
     return r;
 }
 
-//! Widen r so no tie crosses its edges. The receiver clears and re-pastes the
-//! measures in the range: a tie to a note outside it was dropped there (edit a
-//! measure where a tie starts -> everyone else lost the tie). Repeats until
-//! stable so whole tie chains come along.
-void extendOverTies(Score* score, MeasureRange& r)
+//! Widen r so no tie, slur or other line crosses its edges. The receiver clears and
+//! re-pastes the measures in the range: a tie to a note outside it was dropped there
+//! (edit a measure where a tie starts -> everyone else lost the tie), and so was a slur
+//! (the copy only carries lines wholly inside the range, while clearing the measures
+//! deletes every slur that starts or ends in them); other lines got cut short. Repeats
+//! until stable so whole tie chains and overlapping lines come along.
+void extendOverTiesAndSlurs(Score* score, MeasureRange& r)
 {
     for (int pass = 0; pass < 64; ++pass) {
         int from = r.tickFrom;
@@ -156,6 +177,26 @@ void extendOverTies(Score* score, MeasureRange& r)
                         }
                     }
                 }
+            }
+        }
+        // Slurs and every other line on these staves (8va, hairpins, pedal, glissandi...): one reaching
+        // outside was cut short on paste (an 8va ending inside the range then ended at its first barline).
+        // Not lines that belong to the whole system (voltas...): they'd drag every edit on the top staff along.
+        for (const auto& i : score->spannerMap().findOverlapping(r.tickFrom, r.tickTo - 1)) {
+            const Spanner* sp = i.value;
+            if (sp->isTie() || sp->systemFlag()) {
+                continue;
+            }
+            const staff_idx_t s1 = sp->staffIdx();
+            const staff_idx_t s2 = track2staff(sp->effectiveTrack2());
+            if (!((s1 >= r.staffFrom && s1 < r.staffTo) || (s2 >= r.staffFrom && s2 < r.staffTo))) {
+                continue;
+            }
+            if (const Measure* sm = score->tick2measure(sp->tick())) {
+                from = std::min(from, sm->tick().ticks());
+            }
+            if (const Measure* em = score->tick2measure(sp->tick2())) {
+                to = std::max(to, em->endTick().ticks());
             }
         }
         if (from == r.tickFrom && to == r.tickTo) {
@@ -217,20 +258,35 @@ QByteArray scoreStructure(const Score* score)
     if (!score) {
         return QByteArray();
     }
-    QByteArray s;
-    s += QByteArray::number(static_cast<qulonglong>(score->nstaves())) + "|";
-    s += QByteArray::number(static_cast<qulonglong>(score->nmeasures())) + "|";
+    // Hashed as it goes: this runs after every edit, and building one string with a few small
+    // temporary strings per measure x staff made thousands of allocations a time on big scores.
+    // (Only ever compared with itself in this process, so the exact format doesn't matter.)
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    char buf[24];
+    auto addInt = [&](long long v, char sep) {
+        char* end = std::to_chars(buf, buf + sizeof(buf) - 1, v).ptr;
+        *end++ = sep;
+        h.addData(QByteArrayView(buf, end - buf));
+    };
+    addInt(static_cast<long long>(score->nstaves()), '|');
+    addInt(static_cast<long long>(score->nmeasures()), '|');
     for (const Part* part : score->parts()) {
-        s += part->instrumentId().toQString().toUtf8() + ":" + part->partName().toQString().toUtf8() + ":"
-             + QByteArray::number(static_cast<qulonglong>(part->nstaves())) + ";";
+        h.addData(part->instrumentId().toQString().toUtf8());
+        h.addData(QByteArrayView(":"));
+        h.addData(part->partName().toQString().toUtf8());
+        h.addData(QByteArrayView(":"));
+        addInt(static_cast<long long>(part->nstaves()), ';');
     }
+    const staff_idx_t nstaves = score->nstaves();
     for (const Measure* m = score->firstMeasure(); m; m = m->nextMeasure()) {
-        s += "|" + QByteArray::number(m->timesig().numerator()) + "/" + QByteArray::number(m->timesig().denominator());
-        for (staff_idx_t i = 0; i < score->nstaves(); ++i) {
-            s += "k" + QByteArray::number(static_cast<int>(score->staff(i)->key(m->tick())));
+        h.addData(QByteArrayView("|"));
+        addInt(m->timesig().numerator(), '/');
+        addInt(m->timesig().denominator(), 'k');
+        for (staff_idx_t i = 0; i < nstaves; ++i) {
+            addInt(static_cast<int>(score->staff(i)->key(m->tick())), 'k');
         }
     }
-    return QCryptographicHash::hash(s, QCryptographicHash::Sha1).toHex();
+    return h.result().toHex();
 }
 
 //! Does the <StaffList> describe exactly `range`? The message's range is what
@@ -291,11 +347,18 @@ static bool xmlPositionsStayInRange(const QByteArray& xml, const MeasureRange& r
         if (name == u"Staff") {
             staff = r.attributes().value(u"id").toInt(&ok); // checked against the range by xmlMatchesRange
             voice = 0;
-        } else if (name == u"voice") {
-            // <voiceOffset><voice id="N">: N indexes a VOICES-sized array in pasteStaff.
-            const int id = r.attributes().value(u"id").toInt(&ok);
-            if (!ok || id < 0 || id >= static_cast<int>(VOICES)) {
-                return false;
+        } else if (name == u"voiceOffset") {
+            // <voiceOffset><voice id="N">: N indexes a VOICES-sized array in pasteStaff. Only these: a
+            // <voice> elsewhere is something else (a drum's voice inside an instrument change's drumset),
+            // and refusing those threw away every edit that covered a percussion instrument change.
+            while (r.readNextStartElement()) {
+                if (r.name() == u"voice") {
+                    const int id = r.attributes().value(u"id").toInt(&ok);
+                    if (!ok || id < 0 || id >= static_cast<int>(VOICES)) {
+                        return false;
+                    }
+                }
+                r.skipCurrentElement();
             }
         } else if (name == u"location") {
             // Relative: <staves> and <voices> move the paste position from the current staff/voice.
@@ -345,12 +408,19 @@ static std::set<std::pair<int, int> > voicesInXml(const QByteArray& xml)
         }
         if (r.name() == u"Staff") {
             staff = r.attributes().value(u"id").toInt();
-        } else if (r.name() == u"voice" && staff >= 0) {
-            present.insert({ staff, r.attributes().value(u"id").toInt() });
+        } else if (r.name() == u"voiceOffset" && staff >= 0) {
+            while (r.readNextStartElement()) { // only these <voice>s name voices (see xmlPositionsStayInRange)
+                if (r.name() == u"voice") {
+                    present.insert({ staff, r.attributes().value(u"id").toInt() });
+                }
+                r.skipCurrentElement();
+            }
         }
     }
     return present;
 }
+
+static void linkPartTies(Score* score, const MeasureRange& range);
 
 bool applyMeasures(Score* score, const MeasureRange& range, const QByteArray& xml)
 {
@@ -423,6 +493,168 @@ bool applyMeasures(Score* score, const MeasureRange& range, const QByteArray& xm
         }
     }
 
+    // 3. The paste copies each pasted note into the parts, but a tied note's tie arrives there as a
+    //    separate tie, not linked to the full score's one (Note's copy constructor links partial ties
+    //    only), and is wired up outside the undo stack. Undo, or a later edit of that tie, then
+    //    changed the full score and left the part behind. Link them like a tie added by hand.
+    linkPartTies(score, range);
+    // 4. A pasted slur is attached to the chord or rest it was read with; when the paste rebuilt that
+    //    one, the parts' copies of the slur kept pointing at something no longer in their score (the
+    //    full score finds its ends again by position, the parts didn't: a slur with no start was saved).
+    reanchorSlurs(score, range);
+    return true;
+}
+
+//! Point every slur in `range` - in the full score and in each part - at the chord or rest at its ends.
+void reanchorSlurs(Score* score, const MeasureRange& range)
+{
+    for (const auto& i : score->spannerMap().findOverlapping(range.tickFrom, range.tickTo - 1)) {
+        Spanner* main = i.value;
+        if (!main->isSlur() || main->staffIdx() < range.staffFrom || main->staffIdx() >= range.staffTo) {
+            continue;
+        }
+        std::list<EngravingObject*> copies = main->linkList();
+        if (copies.empty()) {
+            copies.push_back(main);
+        }
+        for (EngravingObject* o : copies) {
+            if (!o->isSlur()) {
+                continue;
+            }
+            Spanner* sp = toSpanner(o);
+            Score* sc = sp->score();
+            // Keep an end that is a grace note of this score (found by position it would be the main chord).
+            auto keep = [sc](const EngravingItem* e) {
+                return e && e->score() == sc && e->isChord() && toChord(e)->isGrace();
+            };
+            if (!keep(sp->startElement())) {
+                if (ChordRest* cr = sc->findCR(sp->tick(), sp->track()); cr && cr != sp->startElement()) {
+                    sp->setStartElement(cr);
+                }
+            }
+            if (!keep(sp->endElement())) {
+                if (ChordRest* cr = sc->findCR(sp->tick2(), sp->effectiveTrack2()); cr && cr != sp->endElement()) {
+                    sp->setEndElement(cr);
+                }
+            }
+        }
+    }
+}
+
+//! The lines (slurs, 8va, hairpins...) on one staff of a score that overlap [from, to): start, end, type,
+//! and whether a slur's ends are in that score at all.
+static std::vector<QString> staffLines(Score* sc, staff_idx_t staff, int from, int to)
+{
+    std::vector<QString> out;
+    for (const auto& i : sc->spannerMap().findOverlapping(from, to - 1)) {
+        const Spanner* sp = i.value;
+        if (sp->isTie() || sp->systemFlag() || sp->staffIdx() != staff) {
+            continue;
+        }
+        QString sig = QString("%1:%2-%3").arg(sp->typeName()).arg(sp->tick().ticks()).arg(sp->tick2().ticks());
+        if (sp->isSlur()) {
+            const bool endsHere = sp->startElement() && sp->startElement()->score() == sc
+                                  && sp->endElement() && sp->endElement()->score() == sc;
+            sig += endsHere ? "" : " (ends not in this score)";
+        }
+        out.push_back(sig);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+//! For every tie starting in `range`, link its copy in each part to it (see applyMeasures, step 3).
+static void linkPartTies(Score* score, const MeasureRange& range)
+{
+    const Fraction to = Fraction::fromTicks(range.tickTo);
+    Measure* m = score->tick2measure(Fraction::fromTicks(range.tickFrom));
+    for (Segment* s = m ? m->first(SegmentType::ChordRest) : nullptr; s && s->tick() < to; s = s->next1(SegmentType::ChordRest)) {
+        for (track_idx_t t = range.staffFrom * VOICES; t < range.staffTo * VOICES; ++t) {
+            EngravingItem* e = s->element(t);
+            if (!e || !e->isChord()) {
+                continue;
+            }
+            for (Note* n : toChord(e)->notes()) {
+                Tie* mainTie = n->tieFor();
+                if (!mainTie) {
+                    continue;
+                }
+                for (EngravingObject* o : n->linkList()) {
+                    if (o == n || !o->isNote() || toNote(o)->score() == score) {
+                        continue;
+                    }
+                    Tie* partTie = toNote(o)->tieFor();
+                    if (partTie && partTie != mainTie && !partTie->links()) {
+                        score->undo(new Link(partTie, mainTie));
+                    }
+                }
+            }
+        }
+    }
+}
+
+//! What a track holds from `from` to `to`, one entry per chord/rest: tick, kind, length, pitches, ties.
+static std::vector<std::pair<int, QString> > trackContent(Score* sc, track_idx_t track, const Fraction& from, const Fraction& to)
+{
+    std::vector<std::pair<int, QString> > out;
+    Measure* m = sc->tick2measure(from);
+    for (Segment* s = m ? m->first(SegmentType::ChordRest) : nullptr; s && s->tick() < to; s = s->next1(SegmentType::ChordRest)) {
+        if (s->tick() < from) {
+            continue;
+        }
+        const EngravingItem* e = s->element(track);
+        if (!e || !e->isChordRest()) {
+            continue;
+        }
+        const ChordRest* cr = toChordRest(e);
+        QString sig = QString("%1%2").arg(cr->isChord() ? "C" : (cr->isRest() ? "R" : "M")).arg(cr->actualTicks().ticks());
+        if (cr->isChord()) {
+            QStringList notes;
+            for (const Note* n : toChord(cr)->notes()) {
+                notes << QString("%1%2%3").arg(n->pitch()).arg(n->tieFor() ? "~" : "").arg(n->tieBack() ? "<" : "");
+            }
+            notes.sort();
+            sig += ":" + notes.join(',');
+        }
+        out.emplace_back(s->tick().ticks(), sig);
+    }
+    return out;
+}
+
+bool partsMatchScore(Score* score, const MeasureRange& range, QString* why)
+{
+    const Fraction from = Fraction::fromTicks(range.tickFrom);
+    const Fraction to = Fraction::fromTicks(range.tickTo);
+    for (staff_idx_t si = range.staffFrom; si < range.staffTo && si < score->nstaves(); ++si) {
+        Staff* main = score->staff(si);
+        for (Staff* linked : main->staffList()) {
+            if (linked == main || linked->score() == score) {
+                continue; // only the parts (a linked staff in the full score itself, e.g. tablature, may differ)
+            }
+            if (staffLines(score, si, range.tickFrom, range.tickTo) != staffLines(linked->score(), linked->idx(), range.tickFrom, range.tickTo)) {
+                if (why) {
+                    *why = QString("part \"%1\" has different slurs or lines from the score on staff %2 (ticks %3-%4)")
+                           .arg(linked->score()->name().toQString()).arg(si + 1).arg(range.tickFrom).arg(range.tickTo);
+                }
+                return false;
+            }
+            for (voice_idx_t v = 0; v < VOICES; ++v) {
+                const track_idx_t t = si * VOICES + v;
+                const track_idx_t lt = main->getLinkedTrackInStaff(linked, t);
+                if (lt == muse::nidx) {
+                    continue; // this voice isn't in that part
+                }
+                if (trackContent(score, t, from, to) != trackContent(linked->score(), lt, from, to)) {
+                    if (why) {
+                        *why = QString("part \"%1\" differs from the score on staff %2, voice %3 (ticks %4-%5)")
+                               .arg(linked->score()->name().toQString()).arg(si + 1).arg(v + 1)
+                               .arg(range.tickFrom).arg(range.tickTo);
+                    }
+                    return false;
+                }
+            }
+        }
+    }
     return true;
 }
 }

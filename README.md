@@ -5,6 +5,8 @@ link. Everyone in the score sees each other's edits, cursors and selections live
 
 **[Download Ploq for Windows](https://ploq.app/download)** · [ploq.app](https://ploq.app)
 
+[![Listed on OpenMacApps](https://openmacapps.com/badge.svg)](https://openmacapps.com/apps/ploq/)
+
 Ploq is a fork of [MuseScore Studio](https://github.com/musescore/MuseScore) 4.7.7 with a
 collaboration module added. It is not affiliated with or endorsed by Muse Group.
 

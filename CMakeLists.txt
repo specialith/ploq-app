@@ -221,6 +221,8 @@ endif()
 
 include(SetupQt6)
 
+include(${CMAKE_CURRENT_LIST_DIR}/tools/collab/PloqOfflineDeps.cmake) # COLLAB: Ploq source archives build without network
+
 if (MUE_DOWNLOAD_SOUNDFONT)
     include(DownloadSoundFont)
 endif(MUE_DOWNLOAD_SOUNDFONT)

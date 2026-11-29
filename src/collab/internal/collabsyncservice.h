@@ -26,6 +26,7 @@
 #include "notation/notationtypes.h"
 #include "toast/itoastservice.h"
 #include "actions/iactionsdispatcher.h"
+#include "actions/actionable.h"
 #include "actions/actiontypes.h"
 #include "project/iprojectfilescontroller.h"
 
@@ -55,7 +56,7 @@
 class QWebSocket;
 
 namespace mu::collab {
-class CollabSyncService : public muse::async::Asyncable, public muse::Contextable
+class CollabSyncService : public muse::async::Asyncable, public muse::Contextable, public muse::actions::Actionable
 {
     muse::ContextInject<context::IGlobalContext> globalContext = { this };
     muse::GlobalInject<muse::toast::IToastService> toastService;
@@ -151,6 +152,7 @@ private:
     int seenSeq() const;
     bool checkSeq(int seq);
     void onSeqGap(int from, int to);
+    void resyncWholeScore(const QString& why);
     void onOwnEditAcked(int editId, int seq);
     void pruneOwnEdits();
     void notifyReplaced(const RemoteEdit& edit, const OwnEdit& mine);
@@ -186,7 +188,11 @@ private:
 
     void processRemoteQueue();
     bool isLocalUserBusy() const;
-    void applyRemoteEdit(const RemoteEdit& edit);
+    void applyRemoteEdits(const std::vector<RemoteEdit>& edits);
+
+    // Warm rejoin: where our saved copy of the room's score stands (see CollabAccount::Project::syncSeq).
+    void onProjectSaved(const QString& path);
+    void recordSyncPoint(const QString& path, const QString& sha1);
 
     bool m_enabled = false;
     QString m_serverUrl;
@@ -197,6 +203,8 @@ private:
     std::unique_ptr<QWebSocket> m_socket;
     QTimer m_reconnectTimer;
     QTimer m_retryApplyTimer;
+    QTimer m_applySoonTimer;           // incoming edits: applied together once the socket's burst is read
+    std::weak_ptr<project::INotationProject> m_saveHooked; // whose saves we listen to
     bool m_connected = false;
     bool m_welcomedThisConnection = false;
     bool m_qaScriptStarted = false;    // COLLAB_AUTOBOT script launched (once per run)
@@ -249,6 +257,8 @@ private:
     bool m_caughtUp = false;           // this connection has everything the room had when we joined
     int m_streamSeq = -1;              // last room edit number this connection saw, in order (-1: not known yet)
     int m_gapResyncs = 0;              // full re-syncs this connection made for a missing edit
+    int m_wholeScoreResyncs = 0;       // ... and for an edit that couldn't be applied safely (resyncWholeScore)
+    bool m_outOfSyncWarned = false;    // local relay: said once that we may differ
     std::vector<MeasureRange> m_outbox; // measures changed while we couldn't send (disjoint)
     bool m_outboxStructure = false;    // ...and the structure changed too: send the whole score
     QTimer m_flushTimer;

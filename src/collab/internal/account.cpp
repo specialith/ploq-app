@@ -5,6 +5,8 @@
  */
 #include "account.h"
 
+#include <algorithm>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -458,6 +460,12 @@ CollabAccount::Project CollabAccount::rememberedProject(const QString& scorePath
     if (!isProjectId(project.projectId) || !isRoom(project.room)) {
         return {};
     }
+    const QString hash = p.value("syncHash").toString();
+    if (p.value("syncSeq").toInt(-1) >= 0 && hash.size() == 40) {
+        project.syncSeq = p.value("syncSeq").toInt(-1);
+        project.syncStructSeq = std::max(0, p.value("syncStructSeq").toInt(0));
+        project.syncHash = hash;
+    }
     return project;
 }
 
@@ -465,11 +473,17 @@ void CollabAccount::rememberProject(const QString& scorePath, const Project& pro
 {
     QJsonObject all = QJsonDocument::fromJson(
         muse::settings()->value(key(m_profile, "projects")).toQString().toUtf8()).object();
-    all.insert(scorePath, QJsonObject {
+    QJsonObject entry {
         { "projectId", project.projectId },
         { "room", project.room },
         { "title", project.title },
-    });
+    };
+    if (project.syncSeq >= 0 && !project.syncHash.isEmpty()) {
+        entry.insert("syncSeq", project.syncSeq);
+        entry.insert("syncStructSeq", project.syncStructSeq);
+        entry.insert("syncHash", project.syncHash);
+    }
+    all.insert(scorePath, entry);
     muse::settings()->setSharedValue(key(m_profile, "projects"),
                                      Val(QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact))));
 }

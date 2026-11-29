@@ -10,12 +10,16 @@
 #   tools/collab/linux/build_appimage.sh --setup   # once: apt packages (root or sudo), Qt 6.10.2 in ~/Qt
 #   tools/collab/linux/build_appimage.sh           # configure, build, package
 #
-# Options: --setup, -j <jobs> (default: half the cores), --build-dir <dir> (default: build-appimage).
+# Options: --setup, --setup-only (install and stop), -j <jobs> (default: half the cores),
+# --build-dir <dir> (default: build-appimage).
+# Works in a git checkout and in an unpacked Ploq-<version>-source.tar.gz (tools/collab/linux/release_archives.sh),
+# which needs no network once --setup has run.
 # Output: <build dir>/Ploq-<version>-x86_64.AppImage. The build runs at low priority (nice).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SETUP=false
+SETUP_ONLY=false
 JOBS=$(( $(nproc) / 2 > 0 ? $(nproc) / 2 : 1 ))
 BUILD_DIR="${ROOT}/build-appimage"
 QT_VERSION=6.10.2
@@ -23,6 +27,7 @@ QT_VERSION=6.10.2
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         --setup) SETUP=true ;;
+        --setup-only) SETUP=true; SETUP_ONLY=true ;;
         -j|--jobs) JOBS="$2"; shift ;;
         --build-dir) BUILD_DIR="$2"; shift ;;
         *) echo "Unknown parameter: $1"; exit 1 ;;
@@ -42,13 +47,14 @@ if $SETUP; then
     # Preinstalled on GitHub's runners, needed by Qt's xcb/wayland plugins when linuxdeploy bundles them.
     $SUDO apt-get install -y --no-install-recommends libxcb-cursor0 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 \
         libxcb-util1 libxcb-xinput0 libwayland-cursor0 libwayland-egl1 libxcb-glx0 libxcb-present0 libxcb-dri3-0
-    python3 -m pip install --user "cmake>=3.26,<4" ninja aqtinstall
+    python3 -m pip install --user --retries 10 --timeout 60 "cmake>=3.26,<4" ninja aqtinstall
     export PATH="$HOME/.local/bin:$PATH"
     bash buildscripts/ci/linux/setup.sh --arch x86_64 --build-pipewire
     if [[ ! -x "${QT_ROOT_DIR}/bin/qmake" ]]; then
         python3 -m aqt install-qt linux desktop "${QT_VERSION}" linux_gcc_64 -O "$HOME/Qt" \
             -m qt5compat qtnetworkauth qtshadertools qtwebsockets
     fi
+    $SETUP_ONLY && { echo "Setup done."; exit 0; }
 fi
 
 export PATH="$HOME/.local/bin:${QT_ROOT_DIR}/bin:$PATH"
@@ -59,7 +65,14 @@ set -u
 VERSION="$(head -n1 src/collab/PLOQ_VERSION | tr -d '[:space:]')"
 NAME="Ploq-${VERSION}-x86_64"
 APPDIR="${BUILD_DIR}/${NAME}.AppDir"
-REVISION="$(git rev-parse --short=7 HEAD)"
+# The commit: from git, or in a source archive from local_build_revision.env (CMake reads that file too).
+if [[ -e "${ROOT}/.git" ]]; then
+    REVISION="$(git rev-parse --short=7 HEAD)"
+elif [[ -f "${ROOT}/local_build_revision.env" ]]; then
+    REVISION="$(tr -d '[:space:]' < "${ROOT}/local_build_revision.env")"
+else
+    echo "No .git and no local_build_revision.env: build from a git checkout or a Ploq source archive."; exit 1
+fi
 echo "Ploq ${VERSION} (${REVISION}): ${JOBS} jobs, build in ${BUILD_DIR}"
 
 mkdir -p "${BUILD_DIR}"

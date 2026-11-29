@@ -6,7 +6,11 @@
 #        (tools/collab/installer/build_installer.ps1) and Ploq's setup app around it (installer/setup),
 #      - macOS: one app for Apple Silicon and Intel (tools/collab/macos/build.sh), signed with the
 #        Developer ID and notarized by Apple in a separate job (macos-sign, see there),
-#      - Linux: an AppImage on Ubuntu 22.04 (tools/collab/linux/build_appimage.sh),
+#      - Linux: an AppImage on Ubuntu 22.04 (tools/collab/linux/build_appimage.sh), the same app as a
+#        plain .tar.gz, and a source archive that builds with no git and no network
+#        (tools/collab/linux/release_archives.sh; GitHub's own "Source code" archive lacks the build
+#        revision and the third-party sources CMake downloads),
+#      and checks that the source archive builds in a container with no network (source-check),
 #   2. signs a build provenance attestation for every file (public repositories only), so anyone
 #      can check it was built here from this code:
 #         gh attestation verify Ploq-<version>.dmg -R specialith/ploq-app
@@ -33,6 +37,12 @@ on:
     # commit that has already built here: the tagged run repeats a build that is known to work.
     branches: [main]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: 'What to build (linux: only the Linux job and the source-archive check)'
+        type: choice
+        options: [all, linux]
+        default: all
 
 permissions:
   contents: read
@@ -45,7 +55,9 @@ jobs:
   windows:
     # Main-branch builds run in the public repo only (free there); the private dev repo builds only when
     # asked (Run workflow) or for a tag.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.repository == 'specialith/ploq-app'
+    if: >-
+      (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.repository == 'specialith/ploq-app') &&
+      inputs.platforms != 'linux'
     runs-on: windows-2025
     timeout-minutes: 360
     permissions:
@@ -179,7 +191,18 @@ jobs:
           modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
           cache: true
 
+      - name: Disk space
+        # The release-mode build with debug info, the AppDir, the AppImage and the two archives fill the
+        # runner's disk otherwise ("No space left on device" near the end of the build). None of these
+        # preinstalled SDKs are used here.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Build the AppImage
+        # CCACHE_DISABLE: nothing restores the cache on GitHub, so it would only take disk space.
+        env:
+          CCACHE_DISABLE: 1
         # --setup: the apt packages, g++-10 and PipeWire (upstream's buildscripts/ci/linux/setup.sh); Qt is
         # already there (QT_ROOT_DIR from the step above), so it isn't installed again.
         run: bash tools/collab/linux/build_appimage.sh --setup -j 4
@@ -192,10 +215,62 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Source and app archives
+        # Ploq-<version>-source.tar.gz (committed files minus .public-exclude, the revision, and the
+        # third-party sources this build downloaded) and Ploq-<version>-linux-x86_64.tar.gz (the AppDir
+        # that is in the AppImage), for people who package Ploq themselves.
+        run: bash tools/collab/linux/release_archives.sh
+
+      - name: Keep the archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-archives
+          path: |
+            build-appimage/Ploq-${{ env.PLOQ_VERSION }}-source.tar.gz
+            build-appimage/Ploq-${{ env.PLOQ_VERSION }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  source-check:
+    # Builds Ploq-<version>-source.tar.gz the way a packager would: a fresh Ubuntu 22.04 container gets the
+    # build dependencies, then the build runs in a container with --network none from the unpacked archive,
+    # with a git that only fails. Its AppDir must hold the same files as Ploq-<version>-linux-x86_64.tar.gz.
+    needs: linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        run: echo "PLOQ_VERSION=$(head -n1 src/collab/PLOQ_VERSION | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
+      - name: Get the archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-archives
+          path: ${{ runner.temp }}/archives
+
+      - name: Disk space
+        # The dependency image and the build need about 15 GB; the runner's preinstalled SDKs aren't used here.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build from the source archive with no network
+        run: |
+          bash tools/collab/linux/check_source_archive.sh "$RUNNER_TEMP/archives/Ploq-$PLOQ_VERSION-source.tar.gz"             --app "$RUNNER_TEMP/archives/Ploq-$PLOQ_VERSION-linux-x86_64.tar.gz" -j 4 --out "$RUNNER_TEMP/check"
+
   macos:
     # One app for Apple Silicon and Intel (universal), like upstream MuseScore's macOS build. No secrets
     # here: this job builds and bundles Qt; macos-sign signs and notarizes.
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.repository == 'specialith/ploq-app'
+    if: >-
+      (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || github.repository == 'specialith/ploq-app') &&
+      inputs.platforms != 'linux'
     runs-on: macos-26
     timeout-minutes: 360
     permissions:
@@ -327,11 +402,12 @@ jobs:
           retention-days: 30
 
   release:
-    needs: [windows, linux, macos, macos-sign]
-    # Every build must pass. The signed .dmg is needed for a release (tags); a plain publish to main
+    needs: [windows, linux, source-check, macos, macos-sign]
+    # Every build must pass, and the source archive must build offline. The signed .dmg is needed for a release (tags); a plain publish to main
     # builds everything but doesn't sign, so macos-sign is skipped there.
     if: >-
       !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      needs.source-check.result == 'success' &&
       needs.macos.result == 'success' &&
       (needs.macos-sign.result == 'success' || (needs.macos-sign.result == 'skipped' && github.ref_type != 'tag'))
     runs-on: ubuntu-latest
@@ -357,6 +433,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: linux-appimage
+          path: dist
+
+      - name: Get the source and Linux archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-archives
           path: dist
 
       - name: Get the .dmg
@@ -389,7 +471,8 @@ jobs:
 
           - Windows: Ploq-$v-Setup.exe. Ploq-$v.msi is the same install without the setup screen (Ploq updates itself from it).
           - macOS (Apple Silicon and Intel, macOS 10.15 or newer): Ploq-$v.dmg, signed and notarized by Apple.
-          - Linux (x86_64, distributions from 2022 on): Ploq-$v-x86_64.AppImage.
+          - Linux (x86_64, distributions from 2022 on): Ploq-$v-x86_64.AppImage. Ploq-$v-linux-x86_64.tar.gz is the same app as a folder (run AppRun).
+          - Source: Ploq-$v-source.tar.gz builds with no git checkout and no network (it includes the build revision and the third-party sources the build would download; see offline-deps/README.md inside). GitHub's \"Source code\" archives below lack those.
 
           Check that a file came from this build:
 
