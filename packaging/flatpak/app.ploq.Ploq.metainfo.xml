@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+    <id>app.ploq.Ploq</id>
+    <metadata_license>CC0-1.0</metadata_license><!-- License of this file -->
+    <project_license>GPL-3.0-only</project_license>
+    <name>Ploq</name>
+    <summary>Create, play and print beautiful sheet music with realtime collaborative editing</summary>
+    <description>
+        <p>Ploq is a soft fork of MuseScore 4 that adds real-time collaboration tools.</p>
+        <p>Ploq can upload scores to ploq.app, or alternatively be set up with a personal server.</p>
+        <p>Features supported by Ploq include:</p>
+        <ul>
+            <li>Realtime editing with multiple users</li>
+            <li>Colored cursors and labeled users</li>
+            <li>Everything in the latest version of MuseScore</li>
+        </ul>
+    </description>
+    <url type="homepage">https://ploq.app</url>
+    <url type="bugtracker">https://github.com/specialith/ploq-app/issues</url>
+    <url type="vcs-browser">https://github.com/specialith/ploq-app</url>
+    <launchable type="desktop-id">app.ploq.Ploq.desktop</launchable>
+    <provides>
+        <binary>ploq</binary>
+    </provides>
+    <supports>
+        <control>pointing</control>
+        <control>keyboard</control>
+        <control>console</control>
+        <control>touch</control>
+        <internet>always</internet>
+    </supports>
+    <developer id="app.ploq">
+        <name>specialith</name>
+    </developer>
+    <screenshots>
+        <screenshot type="default">
+            <caption>Live cursors showing each collaborator in the score</caption>
+            <image>https://ploq.app/figures/cursors.svg</image>
+        </screenshot>
+        <screenshot>
+            <caption>Everyone can edit any part of the score at the same time</caption>
+            <image>https://ploq.app/figures/anywhere.svg</image>
+        </screenshot>
+    </screenshots>
+    <content_rating type="oars-1.1" />
+    <releases>
+        <release date="2026-11-29" version="1.0.10">
+            <url>https://github.com/specialith/ploq-app/releases/tag/v1.0.10</url>
+        </release>
+    </releases>
+</component>
