@@ -68,7 +68,11 @@ else()
     add_subdirectory(stubs/notationscene)
 endif()
 
-add_subdirectory(collab) # COLLAB: real-time collaboration module
+if (PLOQ_BUILD_COLLAB) # COLLAB: real-time collaboration module (OFF: do-nothing stand-in)
+    add_subdirectory(collab)
+else()
+    add_subdirectory(collab/stub)
+endif()
 
 if (MUE_BUILD_PALETTE_MODULE)
     add_subdirectory(palette)

@@ -151,13 +151,18 @@ void ProjectModule::onInit(const IApplication::RunMode& mode)
     m_recentFilesController->init();
     m_projectAutoSaver->init();
 
+#ifndef Q_OS_WASM // COLLAB: web: no cloud module there, so no MuseScore.com service to call (null). Not MUSE_MODULE_CLOUD:
+    // including muse_framework_config.h here changed desktop behaviour through the unity build (struct QA diverged)
     m_convertFileToScoreService->init();
     m_convertFileToScoreScenario->init();
+#endif
 }
 
 void ProjectModule::onDelayedInit()
 {
     //! NOTE: resuming polling can show dialogs (errors, review prompts), so it must wait
     //! until the main window is up rather than running during onInit()
+#ifndef Q_OS_WASM // COLLAB: see onInit
     m_convertFileToScoreService->resumeConvert();
+#endif
 }

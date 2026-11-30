@@ -105,7 +105,13 @@ void CursorLayer::setSend(SendFn send)
 void CursorLayer::setScore(Score* score)
 {
     m_score = score;
+    // Who else is in the room doesn't change with the score: someone joining gets the welcome (with
+    // everyone in it) first and opens the room's copy after, and resetting here made them think they
+    // were alone until the next join/leave, so their pointer was never shared (every web tab, and
+    // the app when joining by invite). Leaving the room or losing the connection still clears it.
+    const bool othersPresent = m_othersPresent;
     clear();
+    m_othersPresent = othersPresent;
 }
 
 void CursorLayer::setLocalColor(const QString& color)

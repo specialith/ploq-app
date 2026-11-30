@@ -65,6 +65,9 @@ public:
         QString role;          // our role in it
         QString ownerName;
         bool frozen = false;   // the owner's plan lapsed: download-only
+#ifdef Q_OS_WASM
+        QString room;          // the web editor joins with it (members only; empty if the server doesn't say)
+#endif
     };
 
     struct Preview {
@@ -84,7 +87,13 @@ public:
     CollabAccount(const QString& httpBase, const QString& profile);
 
     QString serverBase() const { return m_base; }
+#ifdef Q_OS_WASM
+    // The web editor: signed in when the website is (its session cookie); no token here. Known once
+    // fetchMe() has asked the server.
+    bool isSignedIn() const { return m_webSignedIn; }
+#else
     bool isSignedIn() const { return !m_token.isEmpty(); }
+#endif
     QString token() const { return m_token; }
     QString name() const { return m_name; }
     QString userId() const { return m_userId; }
@@ -154,6 +163,9 @@ private:
     QString m_base;
     QString m_profile;
     QString m_token;
+#ifdef Q_OS_WASM
+    bool m_webSignedIn = false;
+#endif
     QString m_userId;
     QString m_name;
     QNetworkAccessManager m_net;

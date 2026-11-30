@@ -1,10 +1,10 @@
 <RCC>
-    <qresource prefix="/">
-        <file>qml/AppWindow.qml</file>
-        <file>qml/Main.qml</file>
-        <file>qml/AppButtonBackground.qml</file>
-        <file>qml/AppMenuBar.qml</file>
-        <file>qml/NotationFrame.qml</file>
-        <file>qml/DevFrame.qml</file>
+    <qresource prefix="/qt/qml/MuseScore/AppShell/platform/linux">
+        <file alias="AppWindow.qml">qml/AppWindow.qml</file>
+        <file alias="Main.qml">qml/Main.qml</file>
+        <file alias="AppButtonBackground.qml">qml/AppButtonBackground.qml</file>
+        <file alias="AppMenuBar.qml">qml/AppMenuBar.qml</file>
+        <file alias="NotationFrame.qml">qml/NotationFrame.qml</file>
+        <file alias="DevFrame.qml">qml/DevFrame.qml</file>
     </qresource>
 </RCC>

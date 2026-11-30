@@ -21,3 +21,8 @@ set(MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT OFF) # crash reports to Muse Group (
 # to run inside Ploq).
 
 message(STATUS "Ploq: crash reports off; Muse Group services blocked at run time (ploqnetguard)")
+
+# Collaboration on/off. OFF builds src/collab/stub instead: the same hooks, doing nothing
+# (used to try upstream's web build as is). Desktop builds keep the default ON.
+option(PLOQ_BUILD_COLLAB "Build Ploq's collaboration module (OFF: do-nothing stand-in)" ON)
+message(STATUS "Ploq: collaboration module ${PLOQ_BUILD_COLLAB}")

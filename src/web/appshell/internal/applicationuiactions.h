@@ -31,9 +31,9 @@
 #include "braille/ibrailleconfiguration.h"
 #include "notation/inotationconfiguration.h"
 #include "dockwindow/idockwindowprovider.h"
-#include "../iappshellconfiguration.h"
+#include "appshell/iappshellconfiguration.h" // COLLAB: shared desktop interface
 
-#include "../appshelltypes.h"
+#include "appshell/appshelltypes.h" // COLLAB: shared desktop types
 #include "applicationactioncontroller.h"
 
 namespace mu::appshell {

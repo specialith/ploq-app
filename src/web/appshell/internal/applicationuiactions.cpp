@@ -174,9 +174,7 @@ void ApplicationUiActions::init()
         m_actionCheckedChanged.send({ TOGGLE_BRAILLE_ACTION_CODE });
     });
 
-    notationConfiguration()->useNewPercussionPanelChanged().onNotify(this, [this]() {
-        m_actionEnabledChanged.send({ TOGGLE_PERCUSSION_PANEL_ACTION_CODE });
-    });
+    // COLLAB: (4.7.7) the percussion panel setting moved to notationscene; the web page has no such panel
 }
 
 void ApplicationUiActions::listenOpenedDocksChanged(IDockWindow* window)
@@ -210,7 +208,7 @@ const muse::ui::UiActionList& ApplicationUiActions::actionsList() const
 bool ApplicationUiActions::actionEnabled(const UiAction& act) const
 {
     if (act.code == TOGGLE_PERCUSSION_PANEL_ACTION_CODE) {
-        return notationConfiguration()->useNewPercussionPanel();
+        return false; // COLLAB: no percussion panel on the web page (was notationConfiguration()->useNewPercussionPanel())
     }
 
     return m_controller->canReceiveAction(act.code);

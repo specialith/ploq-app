@@ -115,7 +115,7 @@ ListView {
     delegate: FlatButton {
         id: radioButtonDelegate
 
-        property var item: model ? model.itemRole : null
+        property var item: model ? model.item : null // COLLAB: 4.7.7 renamed the role (was itemRole): blank menu titles
         property string menuId: Boolean(item) ? item.id : ""
         property string title: Boolean(item) ? item.title : ""
         property string titleWithMnemonicUnderline: Boolean(item) ? item.titleWithMnemonicUnderline : ""

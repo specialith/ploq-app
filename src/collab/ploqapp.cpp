@@ -126,8 +126,12 @@ static void prepareFirstLaunch()
 
 void onAppCreated()
 {
+#ifndef Q_OS_WASM // the web editor: the browser's own rules (and the page's CSP) decide what it may connect to
     installNetworkGuard(); // before anything can open a connection
+#endif
     qApp->setProperty("ploqVersion", version());
+#ifndef Q_OS_WASM // the web editor has no MuseScore install to import and nothing to set up on disk
     prepareFirstLaunch();
+#endif
 }
 }

@@ -31,10 +31,13 @@
 namespace muse::audio {
 class WebSoundFontController : public ISoundFontController, public async::Asyncable
 {
-    ContextInject<rpc::IRpcChannel> channel;
+    // COLLAB: (4.7.7) the channel is a per-context service; the audio module hands it over
+    std::shared_ptr<rpc::IRpcChannel> m_channel;
+    const std::shared_ptr<rpc::IRpcChannel>& channel() const { return m_channel; }
 
 public:
-    WebSoundFontController() = default;
+    explicit WebSoundFontController(std::shared_ptr<rpc::IRpcChannel> channel)
+        : m_channel(std::move(channel)) {}
 
     void loadSoundFonts() override;
 

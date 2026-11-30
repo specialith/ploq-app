@@ -14,10 +14,8 @@ const MuApi = {
 
 async function createMuApi(config) {
 
-    if (!config.soundFont) {
-        const directoryUrl = new URL('./', window.location.href).toString();
-        config.soundFont = directoryUrl + "/" + DEFAULT_SOUNDFONT
-    }
+    // COLLAB: Ploq: no sound font by default (51 MB, only needed for playback, which isn't on the web yet).
+    // Pass config.soundFont to load one; later: load it when someone first presses play.
 
     MuApi.Module = await MuImpl.loadModule(config)
 

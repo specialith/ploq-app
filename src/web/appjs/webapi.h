@@ -33,17 +33,20 @@
 namespace mu::appjs {
 class WebApi : public muse::async::Asyncable
 {
-    inline static muse::GlobalInject<muse::IInteractive> interactive;
-    inline static muse::GlobalInject<muse::actions::IActionsDispatcher> dispatcher;
-    inline static muse::GlobalInject<mu::context::IGlobalContext> globalContext;
-    inline static muse::GlobalInject<muse::audio::IStartAudioController> startAudioController;
-    inline static muse::GlobalInject<muse::audio::ISoundFontController> soundFontController;
+    // COLLAB: (4.7.7) these are per-context services now, not global: resolved in the app's context
+    template<typename I> std::shared_ptr<I> get() const { return muse::modularity::ioc(m_ctx)->resolve<I>("appjs"); }
+    std::shared_ptr<muse::IInteractive> interactive() const { return get<muse::IInteractive>(); }
+    std::shared_ptr<muse::actions::IActionsDispatcher> dispatcher() const { return get<muse::actions::IActionsDispatcher>(); }
+    std::shared_ptr<mu::context::IGlobalContext> globalContext() const { return get<mu::context::IGlobalContext>(); }
+    std::shared_ptr<muse::audio::IStartAudioController> startAudioController() const { return get<muse::audio::IStartAudioController>(); }
+    std::shared_ptr<muse::audio::ISoundFontController> soundFontController() const { return get<muse::audio::ISoundFontController>(); }
+    muse::modularity::ContextPtr m_ctx;
 
 public:
 
     static WebApi* instance();
 
-    void init();
+    void init(const muse::modularity::ContextPtr& ctx); // COLLAB: takes the module context
     void deinit();
 
     void load(const void* source, unsigned int len);

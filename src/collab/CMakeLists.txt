@@ -41,6 +41,14 @@ target_sources(collab PRIVATE
     ploqupdate.h
 )
 
+if (EMSCRIPTEN)
+    # The web editor (Ploq in the browser): sign-in is the website's cookie session (no browser
+    # hand-off through a local socket), and there are no app updates (the page is the update).
+    # Left out with HEADER_FILE_ONLY, so the desktop source list (and its unity batches) stays as it is.
+    set_source_files_properties(internal/browsersignin.cpp ploqupdate.cpp PROPERTIES HEADER_FILE_ONLY ON)
+    target_sources(collab PRIVATE internal/browsersignin_web.cpp)
+endif()
+
 # Ploq's own version number lives in PLOQ_VERSION (bump it for a release; only
 # ploqapp.cpp rebuilds). MUSE_APP_VERSION stays MuseScore's: scores record it.
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/PLOQ_VERSION PLOQ_VERSION LIMIT_COUNT 1)

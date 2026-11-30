@@ -82,7 +82,7 @@ if(QT_ADD_WEBSOCKET)
 endif()
 
 if (OS_IS_WASM)
-    set(QT_WASM_EXTRA_EXPORTED_METHODS ccall)
+    set(QT_WASM_EXTRA_EXPORTED_METHODS ccall,HEAPU8) # COLLAB: + HEAPU8 (muimpl.js loadScoreData; emsdk 4 stopped exporting it by default)
 endif()
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS ${qt_components})

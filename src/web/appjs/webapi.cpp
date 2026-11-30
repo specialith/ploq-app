@@ -59,11 +59,12 @@ WebApi* WebApi::instance()
     return &a;
 }
 
-void WebApi::init()
+void WebApi::init(const muse::modularity::ContextPtr& ctx)
 {
+    m_ctx = ctx; // COLLAB: 4.7.7 per-context services
     auto onProjectChanged = [this]() {
         if (m_currentProject) {
-            m_currentProject->saveComplited().resetOnReceive(this);
+            m_currentProject->saveComplited().disconnect(this); // COLLAB: was resetOnReceive (4.7.7)
         }
 
         m_currentProject = globalContext()->currentProject();
@@ -83,7 +84,7 @@ void WebApi::init()
 void WebApi::deinit()
 {
     if (m_currentProject) {
-        m_currentProject->saveComplited().resetOnReceive(this);
+        m_currentProject->saveComplited().disconnect(this); // COLLAB: was resetOnReceive (4.7.7)
     }
 }
 

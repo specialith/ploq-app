@@ -62,9 +62,7 @@ void AppMenuModel::load()
         makeToolsMenu()
     };
 
-    if (globalConfiguration()->devModeEnabled()) {
-        items << makeDiagnosticsMenu();
-    }
+    // COLLAB: Ploq's web editor never shows the Diagnostics menu (developer tools), even in dev builds.
 
     setItems(items);
 

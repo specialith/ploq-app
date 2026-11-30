@@ -6,6 +6,7 @@
  * of the app. All names and titles come from other people: shown as plain text.
  */
 import QtQuick
+import QtQuick.Window
 import QtQuick.Layouts
 
 import Muse.Ui
@@ -17,7 +18,8 @@ StyledDialogView {
     objectName: "PloqShareDialog"
     title: "Share"
 
-    contentWidth: 460
+    // fits a phone screen too (the web editor)
+    contentWidth: Math.min(460, Screen.width - 2 * margins - 48)
     contentHeight: content.implicitHeight
     margins: 20
 
@@ -202,7 +204,7 @@ StyledDialogView {
                         radius: 4
                         color: modelData.online ? ui.theme.accentColor : "transparent"
                         border.width: modelData.online ? 0 : 1
-                        border.color: ui.theme.fontSecondaryColor
+                        border.color: ui.theme.strokeColor
                     }
 
                     StyledTextLabel {
@@ -216,13 +218,15 @@ StyledDialogView {
                     StyledTextLabel {
                         text: modelData.online ? "In the score now" : ""
                         visible: modelData.online
-                        color: ui.theme.fontSecondaryColor
+                        color: ui.theme.fontPrimaryColor
+                        opacity: 0.7 // secondary text (fontSecondaryColor is for text on accent buttons)
                     }
 
                     StyledTextLabel {
                         text: "Owner"
                         visible: modelData.owner
-                        color: ui.theme.fontSecondaryColor
+                        color: ui.theme.fontPrimaryColor
+                        opacity: 0.7 // secondary text (fontSecondaryColor is for text on accent buttons)
                     }
                 }
             }
@@ -246,7 +250,8 @@ StyledDialogView {
                 Layout.fillWidth: true
                 text: "Signed in as %1".arg(shareModel.accountName)
                 textFormat: Text.PlainText
-                color: ui.theme.fontSecondaryColor
+                color: ui.theme.fontPrimaryColor
+                opacity: 0.7 // secondary text (fontSecondaryColor is for text on accent buttons)
                 horizontalAlignment: Text.AlignLeft
                 elide: Text.ElideRight
             }

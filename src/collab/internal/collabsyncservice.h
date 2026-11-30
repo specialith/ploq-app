@@ -176,6 +176,9 @@ private:
 
     // Accounts, projects, invite links (Phase 7)
     void startAccountFlow();
+#ifdef Q_OS_WASM
+    void startWebEditor(); // the web editor: cookie sign-in, then the score in /compose/<projectId>
+#endif
     void signInAndContinue();
     void joinProject(const CollabAccount::Project& project);
     void connectToProject(const CollabAccount::Project& project);

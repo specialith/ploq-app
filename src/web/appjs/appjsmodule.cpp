@@ -35,7 +35,7 @@ std::string AppJsModule::moduleName() const
 
 void AppJsModule::onInit(const muse::IApplication::RunMode&)
 {
-    WebApi::instance()->init();
+    WebApi::instance()->init(iocContext()); // COLLAB: 4.7.7 per-context services
 }
 
 void AppJsModule::onDeinit()

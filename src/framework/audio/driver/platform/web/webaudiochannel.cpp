@@ -56,7 +56,7 @@ static void rpcListen(const emscripten::val& msg)
     }
 }
 
-EMSCRIPTEN_BINDINGS(RpcChannel) {
+EMSCRIPTEN_BINDINGS(DriverRpcChannel) { // COLLAB: was RpcChannel, the same name as webrpcchannel.cpp's: one ODR-merged initializer registered one binding twice (seen with -Os)
     function("driver_worker_rpcListen", &rpcListen);
 }
 

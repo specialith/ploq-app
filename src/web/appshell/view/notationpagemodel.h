@@ -29,7 +29,7 @@
 #include "actions/actionable.h"
 #include "actions/iactionsdispatcher.h"
 #include "context/iglobalcontext.h"
-#include "iappshellconfiguration.h"
+#include "appshell/iappshellconfiguration.h" // COLLAB: shared desktop interface
 #include "notation/inotationconfiguration.h"
 #include "braille/ibrailleconfiguration.h"
 #include "dockwindow/idockwindowprovider.h"

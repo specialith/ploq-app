@@ -30,6 +30,10 @@
 #include <QJsonObject>
 #include <QUrl>
 #include <QWebSocket>
+#ifdef Q_OS_WASM
+#include <QRandomGenerator>
+#include <emscripten/val.h>
+#endif
 
 #include "engraving/dom/engravingitem.h"
 #include "engraving/dom/input.h"
@@ -44,6 +48,7 @@
 #include "project/inotationproject.h"
 #include "ui/view/iconcodes.h"
 #include "global/io/buffer.h"
+#include "global/io/file.h"
 #include "global/serialization/zipreader.h"
 
 #include "log.h"
@@ -114,6 +119,10 @@ void CollabSyncService::init()
     ploq::macCollabStarted([this](const QString& link) { return openLinkIfIdle(link); }); // COLLAB_INVITE is read below
 #endif
     m_serverUrl = qEnvironmentVariable("COLLAB_SERVER");
+#ifdef Q_OS_WASM
+    // The web editor: the site that served this page (same origin: its cookie signs us in).
+    m_serverUrl = QString::fromStdString(emscripten::val::global("location")["origin"].as<std::string>());
+#endif
 #ifndef MUSE_APP_UNSTABLE
     if (m_serverUrl.isEmpty()) {
         m_serverUrl = "https://collab.ploq.app"; // installed Ploq: the real server (dev builds stay off unless set)
@@ -124,7 +133,12 @@ void CollabSyncService::init()
         return;
     }
 
+#ifdef Q_OS_WASM
+    // Every browser tab has the same "process id": seed the default name and colour at random instead.
+    const qint64 pid = QRandomGenerator::global()->bounded(1, 1 << 30);
+#else
     const qint64 pid = QCoreApplication::applicationPid();
+#endif
 
     m_enabled = true;
     // Phase 7: an http(s) server address means accounts + projects + invite
@@ -274,7 +288,11 @@ void CollabSyncService::init()
                 }
             });
         }
+#ifdef Q_OS_WASM
+        startWebEditor();
+#else
         startAccountFlow();
+#endif
         installInviteShortcut();
     } else {
         connectToServer();
@@ -335,6 +353,51 @@ bool CollabSyncService::openLinkIfIdle(const QString& link)
     startAccountFlow();
     return true;
 }
+
+#ifdef Q_OS_WASM
+//! The web editor (/compose/<projectId> on the website): signed in by the site's cookie, so ask the
+//! server who we are (or go to the site's sign-in, which comes back here), then join that score.
+//! The score itself comes from the room, like joining from an invite link in the app.
+void CollabSyncService::startWebEditor()
+{
+    static const QRegularExpression pagePath("^/compose/(p_[0-9a-f]{24})$");
+    const QString path = QString::fromStdString(emscripten::val::global("location")["pathname"].as<std::string>());
+    const QRegularExpressionMatch m = pagePath.match(path);
+    if (!m.hasMatch()) {
+        LOGI() << "collab: not an editor page (" << path << "), collaboration off";
+        return;
+    }
+    const QString projectId = m.captured(1);
+    m_account->fetchMe([this, projectId](bool ok, const CollabAccount::Error& err) {
+        if (!ok) {
+            if (err.status == 401) {
+                m_share->requireSignIn([]() {}); // the website's sign-in page, then back to this score
+                return;
+            }
+            LOGW() << "collab: couldn't reach the server: " << err.text;
+            showToast(ToastKind::Error, "Couldn't open the score", err.text.toStdString());
+            return;
+        }
+        m_name = m_account->name();
+        LOGI() << "collab: signed in on the website as \"" << m_name << "\"";
+        m_account->projectInfo(projectId, [this, projectId](bool ok2, const CollabAccount::ProjectInfo& info,
+                                                            const CollabAccount::Error& err2) {
+            if (!ok2) {
+                LOGW() << "collab: can't open " << projectId << ": " << err2.text;
+                showToast(ToastKind::Error, "Couldn't open the score", err2.text.toStdString());
+                return;
+            }
+            if (info.room.isEmpty()) {
+                LOGW() << "collab: the server didn't say this score's room (an older server?)";
+                showToast(ToastKind::Error, "Couldn't open the score", "This server doesn't support the web editor.");
+                return;
+            }
+            LOGI() << "collab: opening \"" << info.title << "\" in the web editor";
+            joinProject({ projectId, info.room, info.title });
+        });
+    });
+}
+#endif
 
 void CollabSyncService::startAccountFlow()
 {
@@ -709,6 +772,12 @@ void CollabSyncService::saveRoomScoreIfLast()
     }
     LOGI() << "collab: saving the room's score on the server before closing (edit #" << m_lastSeq
            << ", saved copy has #" << m_savedSeq << ")";
+#ifdef Q_OS_WASM
+    // A browser can't wait here (no nested event loop): send it and go. A closed tab never gets here
+    // at all; the server's edit log has every edit anyway, so nothing is lost, only the saved copy lags.
+    uploadSnapshot(m_lastSeq);
+    return;
+#endif
     // Wait for the server's answer: on quit the socket closes right after this.
     QEventLoop loop;
     QTimer timeout;
@@ -772,12 +841,21 @@ void CollabSyncService::connectToServer()
             onSignInRejected(); // forgotten after a 401 elsewhere: the room would refuse us
             return;
         }
+#ifdef Q_OS_WASM
+        // The web editor: the browser sends the site's cookie (and this site's Origin) with the
+        // upgrade; a browser WebSocket can't carry an Authorization header anyway.
+        const QUrl url(m_wsBase + "/room/" + m_room);
+        LOGI() << "collab: connecting to " << url.toString();
+        m_socket->open(url);
+        return;
+#else
         // Rooms are members-only: send our sign-in token.
         QNetworkRequest req(QUrl(m_wsBase + "/room/" + m_room));
         req.setRawHeader("Authorization", "Bearer " + m_account->token().toUtf8());
         LOGI() << "collab: connecting to " << req.url().toString();
         m_socket->open(req);
         return;
+#endif
     }
     QString url = m_serverUrl;
     if (!url.endsWith('/')) {
@@ -1339,6 +1417,19 @@ void CollabSyncService::openRoomFile(int attempt)
 
     // Only now: closing saved the open score, which may be this same file
     // (a reload) - writing first would let that save overwrite the room's copy.
+#ifdef Q_OS_WASM
+    // The web build's files live in MuseScore's own in-memory file system (MemFileSystem), not where
+    // QFile writes: write through it, or opening the copy finds nothing.
+    if (!m_roomFileData.isEmpty()) {
+        if (!muse::io::File::writeFile(m_roomFilePath, muse::ByteArray::fromQByteArray(m_roomFileData))) {
+            LOGW() << "collab: could not write " << m_roomFilePath;
+            m_waitingForRoomScore = false;
+            m_remoteQueue.clear();
+            return;
+        }
+        m_roomFileData.clear();
+    }
+#else
     if (!m_roomFileData.isEmpty()) {
         QFile file(m_roomFilePath);
         if (!file.open(QIODevice::WriteOnly) || file.write(m_roomFileData) != m_roomFileData.size()) {
@@ -1353,6 +1444,7 @@ void CollabSyncService::openRoomFile(int attempt)
                                                                                      QCryptographicHash::Sha1).toHex()));
         m_roomFileData.clear();
     }
+#endif
 
     const muse::Ret ret = projectFilesController()->openProject(
         project::ProjectFile(QUrl::fromLocalFile(m_roomFilePath), m_roomFileTitle));

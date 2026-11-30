@@ -151,6 +151,9 @@ static QString credentialTarget(const QString& profile)
 
 void CollabAccount::load()
 {
+#ifdef Q_OS_WASM
+    return; // the web editor keeps nothing: the website's cookie is the sign-in
+#endif
     m_token = credentials::read(credentialTarget(m_profile));
     if (m_token.isEmpty()) {
         // Saved before the rename to Ploq: move it to the new name.
@@ -174,6 +177,9 @@ void CollabAccount::load()
 
 void CollabAccount::save()
 {
+#ifdef Q_OS_WASM
+    return; // nothing to keep in the browser (see load)
+#endif
     const bool stored = credentials::write(credentialTarget(m_profile), m_token);
 #if defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     // The credential store (Credential Manager, Keychain, libsecret keyring) or nothing: if saving there fails,
@@ -212,10 +218,18 @@ void CollabAccount::call(const QString& method, const QString& path, const QJson
 {
     QNetworkRequest req(QUrl(m_base + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+#ifdef Q_OS_WASM
+    // The web editor never sends a token: the browser sends the site's session cookie (same origin).
+    // A stale Authorization header would win over the cookie on the server and get a 401.
+    Q_UNUSED(withToken);
+    req.setAttribute(QNetworkRequest::UseCredentialsAttribute, true);
+    const bool sentToken = false;
+#else
     const bool sentToken = withToken && !m_token.isEmpty();
     if (sentToken) {
         req.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
     }
+#endif
     req.setTransferTimeout(15000);
     const QByteArray payload = body.isEmpty() ? QByteArray() : QJsonDocument(body).toJson(QJsonDocument::Compact);
     QNetworkReply* reply = m_net.sendCustomRequest(req, method.toUtf8(), payload);
@@ -227,6 +241,11 @@ void CollabAccount::call(const QString& method, const QString& path, const QJson
         if (status == 0) {
             LOGW() << "collab: server unreachable: " << reply->errorString();
         }
+#ifdef Q_OS_WASM
+        if (status == 401) {
+            m_webSignedIn = false; // signed out on the website meanwhile
+        }
+#endif
         if (status == 401 && sentToken) {
             // The sign-in expired or was signed out elsewhere: forget it, so
             // the next Share signs in again instead of failing every time.
@@ -249,6 +268,9 @@ void CollabAccount::fetchMe(Done done)
         }
         m_userId = userId;
         m_name = cleanText(r.value("name").toString(), 40);
+#ifdef Q_OS_WASM
+        m_webSignedIn = true;
+#endif
         save();
         done(true, {});
     });
@@ -396,6 +418,10 @@ void CollabAccount::projectInfo(const QString& projectId, InfoDone done)
         info.role = r.value("role").toString() == "owner" ? "owner" : "editor";
         info.ownerName = cleanText(r.value("ownerName").toString(), 40);
         info.frozen = r.value("frozen").toBool();
+#ifdef Q_OS_WASM
+        const QString room = r.value("room").toString();
+        info.room = isRoom(room) ? room : QString();
+#endif
         done(true, info, {});
     });
 }

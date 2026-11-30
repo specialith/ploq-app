@@ -42,23 +42,24 @@ public:
     const Spec& activeSpec() const override;
     async::Channel<Spec> activeSpecChanged() const override;
 
-    bool setOutputDeviceBufferSize(unsigned int bufferSize) override;
-    async::Notification outputDeviceBufferSizeChanged() const override;
-    bool setOutputDeviceSampleRate(unsigned int sampleRate) override;
-    async::Notification outputDeviceSampleRateChanged() const override;
-    std::vector<unsigned int> availableOutputDeviceBufferSizes() const override;
-    std::vector<unsigned int> availableOutputDeviceSampleRates() const override;
-
-    AudioDeviceID outputDevice() const override;
-    bool selectOutputDevice(const AudioDeviceID& id) override;
-    bool resetToDefaultOutputDevice() override;
-    async::Notification outputDeviceChanged() const override;
-
+    // COLLAB: match 4.7.7's IAudioDriver (device selection and setters left the interface; defaultDevice added)
+    AudioDeviceID defaultDevice() const override;
+    std::vector<samples_t> availableOutputDeviceBufferSizes() const override;
+    std::vector<sample_rate_t> availableOutputDeviceSampleRates() const override;
     AudioDeviceList availableOutputDevices() const override;
     async::Notification availableOutputDevicesChanged() const override;
 
-    void resume() override;
-    void suspend() override;
+    bool setOutputDeviceBufferSize(unsigned int bufferSize);
+    async::Notification outputDeviceBufferSizeChanged() const;
+    bool setOutputDeviceSampleRate(unsigned int sampleRate);
+    async::Notification outputDeviceSampleRateChanged() const;
+    AudioDeviceID outputDevice() const;
+    bool selectOutputDevice(const AudioDeviceID& id);
+    bool resetToDefaultOutputDevice();
+    async::Notification outputDeviceChanged() const;
+
+    void resume();
+    void suspend();
 
 private:
 

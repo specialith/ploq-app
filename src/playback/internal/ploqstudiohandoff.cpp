@@ -131,6 +131,12 @@ QString studioCopyPath(const QString& scoreTitle)
 
 bool openInMuseScoreStudio(const QString& studioExe, const QString& scorePath)
 {
+#ifdef Q_OS_WASM // a browser can't start another program
+    Q_UNUSED(studioExe);
+    Q_UNUSED(scorePath);
+    return false;
+#else
     return QProcess::startDetached(studioExe, { QDir::toNativeSeparators(scorePath) });
+#endif
 }
 }

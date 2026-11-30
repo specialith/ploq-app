@@ -59,7 +59,7 @@ async function setupDriver(Module)
             Module._startAudioProcessing()
         }
 
-        Module.ccall('addSoundFont', '', ['string'], [Module.soundFont]);
+        if (Module.soundFont) Module.ccall('addSoundFont', '', ['string'], [Module.soundFont]); // COLLAB: only when given one
     }
 
     if (config.MUSE_MODULE_AUDIO_WORKER == "ON") {
@@ -79,7 +79,7 @@ async function setupWorker(Module)
 
     Module.worker.onmessage = function(event) {
         if (event.data.type == "WORKER_INITED") {
-            Module.ccall('addSoundFont', '', ['string'], [Module.soundFont]);
+            if (Module.soundFont) Module.ccall('addSoundFont', '', ['string'], [Module.soundFont]); // COLLAB: only when given one
         }
     }
 
@@ -112,6 +112,10 @@ const MuImpl = {
             },
 
             soundFont: opt.soundFont,
+            noAudio: !!opt.noAudio, // COLLAB: Ploq web editor (no playback yet)
+
+            // COLLAB: Ploq: where the app's files are (the editor page isn't in their folder)
+            ...(opt.locateFile ? { locateFile: opt.locateFile } : {}),
 
             // called from cpp
             onStartApp: this._onStartApp.bind(this)
@@ -129,6 +133,12 @@ const MuImpl = {
     },
 
     _onStartApp: async function() {
+        // COLLAB: Ploq's web editor has no playback yet: no audio driver (its files are next to the
+        // app, not the page, and there's no audio engine build), so nothing to set up.
+        if (this.Module.noAudio) {
+            console.info("STEP 1: audio off (noAudio)")
+            return
+        }
         console.info("STEP 1: Begin on onStartApp")
         await setupDriver(this.Module);
         console.info("STEP 1.1: End setupDriver")

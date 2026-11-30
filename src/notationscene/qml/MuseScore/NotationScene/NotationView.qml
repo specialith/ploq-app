@@ -46,6 +46,7 @@ FocusScope {
     property alias isNavigatorVisible: notationNavigator.visible
     property alias isBraillePanelVisible: brailleViewLoader.active
     property alias isMainView: notationView.isMainView
+    property bool hideTabPanel: false // COLLAB: Ploq's web editor hides the tabs on phones
 
     property alias defaultNavigationControl: fakeNavCtrl
 
@@ -82,6 +83,14 @@ FocusScope {
 
             navigationPanel.section: navSec
             navigationPanel.order: 1
+        }
+
+        // COLLAB: only while hideTabPanel is set; otherwise the panel's own rule (a score is open) holds
+        Binding {
+            target: tabPanel
+            property: "visible"
+            value: false
+            when: root.hideTabPanel
         }
 
         SeparatorLine { visible: tabPanel.visible }

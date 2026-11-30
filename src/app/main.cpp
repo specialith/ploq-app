@@ -477,12 +477,14 @@ int main(int argc, char** argv)
 
     app->setupNewContext();
 
+#ifndef Q_OS_WASM // COLLAB: web: no QSslSocket in Qt for WebAssembly (the browser does TLS)
     LOGI() << QString("SSL Info: supported: %1, build: %2, runtime: %3, active backend: %4, available backends: %5")
         .arg(QSslSocket::supportsSsl())
         .arg(QSslSocket::sslLibraryBuildVersionString())
         .arg(QSslSocket::sslLibraryVersionString())
         .arg(QSslSocket::activeBackend())
         .arg(QSslSocket::availableBackends().join(", "));
+#endif
 
     // ====================================================
     // Run main loop

@@ -270,6 +270,7 @@ int FileIO::modifiedTime()
     return fileInfo.lastModified().toSecsSinceEpoch();
 }
 
+#ifndef Q_OS_WASM // COLLAB: web: see util.h
 void MsProcess::start(const QString& command)
 {
     QT_WARNING_PUSH;
@@ -283,4 +284,5 @@ void MsProcess::startWithArgs(const QString& program, const QStringList& args)
 {
     QProcess::start(program, args, ReadWrite);
 }
+#endif // COLLAB: Q_OS_WASM
 }

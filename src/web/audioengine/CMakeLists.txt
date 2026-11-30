@@ -66,7 +66,6 @@ add_subdirectory(${AUDIO_ROOT}/common common)
 set(WEBWORKER_FACADE_MODE OFF)
 add_subdirectory(${AUDIO_ROOT}/engine engine)
 
-target_link_libraries(MuseAudio PRIVATE muse_audio_common muse_audio_engine)
 
 add_executable(MuseAudio
     ${CMAKE_CURRENT_LIST_DIR}/engine_export.cpp
@@ -76,6 +75,7 @@ add_executable(MuseAudio
     ${AUDIO_ROOT}/driver/platform/web/webaudiochannel.cpp
     ${AUDIO_ROOT}/driver/platform/web/webaudiochannel.h
 )
+target_link_libraries(MuseAudio PRIVATE muse_audio_common muse_audio_engine) # COLLAB: moved below add_executable (CMake refused it above)
 
 target_include_directories(MuseAudio PRIVATE
     ${PROJECT_BINARY_DIR}

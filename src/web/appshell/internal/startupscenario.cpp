@@ -47,11 +47,8 @@ void StartupScenario::setStartupScoreFile(const std::optional<project::ProjectFi
     NOT_IMPLEMENTED;
 }
 
-muse::async::Promise<Ret> StartupScenario::runOnSplashScreen()
+void StartupScenario::runOnSplashScreen() // COLLAB: 4.7.7 IStartupScenario (was a Promise)
 {
-    return async::make_promise<Ret>([](auto resolve) {
-        return resolve(muse::make_ok());
-    });
 }
 
 void StartupScenario::runAfterSplashScreen()
@@ -59,6 +56,10 @@ void StartupScenario::runAfterSplashScreen()
     interactive()->open("musescore://notation").onResolve(this, [this](const Val&) {
         m_startupCompleted = true;
     });
+    // COLLAB: on wasm this promise's answer never arrives (same as the file dialog's), so startup
+    // never "completed" and anything waiting for it (opening a shared score) waited forever.
+    // Opening the notation page is synchronous here; consider startup done once it's asked for.
+    m_startupCompleted = true;
 }
 
 bool StartupScenario::startupCompleted() const

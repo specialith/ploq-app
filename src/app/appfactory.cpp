@@ -140,7 +140,11 @@
 #endif
 
 // Modules
+#ifdef MUE_CONFIGURATION_IS_APPWEB // COLLAB: the web build compiles src/web/appshell, whose AppShellModule differs
+#include "web/appshell/appshellmodule.h" // (desktop's header here made `new` allocate too small: heap corruption)
+#else
 #include "appshell/appshellmodule.h"
+#endif
 
 #ifdef MUSE_MODULE_AUTOBOT
 #include "autobot/autobotmodule.h"

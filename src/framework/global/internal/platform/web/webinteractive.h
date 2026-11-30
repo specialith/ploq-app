@@ -96,9 +96,11 @@ public:
 
     void raise(const muse::UriQuery& uri) override;
 
-    void close(const muse::UriQuery& uri) override;
-    void close(const muse::Uri& uri) override;
-    void closeAllDialogs() override;
+    // COLLAB: match 4.7.7's IInteractive (close returns a promise, + closeSync, closeAllDialogsSync)
+    muse::async::Promise<muse::Ret> close(const muse::UriQuery& uri) override;
+    muse::async::Promise<muse::Ret> close(const muse::Uri& uri) override;
+    muse::Ret closeSync(const muse::UriQuery& uri) override;
+    muse::Ret closeAllDialogsSync() override;
 
     muse::ValCh<muse::Uri> currentUri() const override;
     muse::RetVal<bool> isCurrentUriDialog() const override;

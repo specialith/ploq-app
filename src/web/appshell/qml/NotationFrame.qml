@@ -31,29 +31,94 @@ import MuseScore.Palette 1.0
 import MuseScore.InstrumentsScene 1.0
 import MuseScore.Inspector
 
+// COLLAB: Ploq's web editor: on a phone (compact) the note input toolbar moves to the page's bottom
+// bar (Main.qml) and the Palettes / Layout / Properties panel becomes a bottom sheet over the score;
+// on a wide screen it is upstream's layout (toolbar on top, the panel on the left).
 Item {
+    id: root
+
+    property bool compact: false
+    property bool sheetOpen: false
 
     Item {
         id: toolbars
 
+        visible: !root.compact
         anchors.left: parent.left
         anchors.right: parent.right
-        height: notToolBar.height
+        height: root.compact ? 0 : notToolBar.height
 
         NoteInputBar {
             id: notToolBar
         }
     }
 
-    Item {
-        id: leftPanel
+    NotationView {
+        id: notationView
+        name: "MainNotationView"
+
         anchors.top: toolbars.bottom
+        anchors.left: root.compact ? parent.left : leftPanel.right
+        anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        width: 300
+
+        isNavigatorVisible: false
+        isBraillePanelVisible: false
+        isMainView: true
+        hideTabPanel: root.compact // one score per page: no tabs on a phone
+    }
+
+    // Phone: tapping outside the sheet closes it.
+    MouseArea {
+        anchors.fill: parent
+        visible: root.compact && root.sheetOpen
+        onClicked: root.sheetOpen = false
+    }
+
+    Rectangle {
+        id: leftPanel
+
+        // Wide: a 300 px column on the left. Phone: a sheet over the bottom of the score.
+        visible: !root.compact || root.sheetOpen
+        x: 0
+        y: root.compact ? root.height - height : toolbars.height
+        width: root.compact ? root.width : 300
+        height: root.compact ? Math.round(root.height * 0.6) : root.height - toolbars.height
+        color: ui.theme.backgroundPrimaryColor
+        radius: root.compact ? 12 : 0
+
+        // the sheet's top edge: a grab bar and a close button
+        Item {
+            id: sheetHeader
+            visible: root.compact
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: root.compact ? 36 : 0
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 40
+                height: 4
+                radius: 2
+                color: ui.theme.strokeColor
+            }
+
+            FlatButton {
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: 40
+                height: 32
+                icon: IconCode.CLOSE_X_ROUNDED
+                transparent: true
+                onClicked: root.sheetOpen = false
+            }
+        }
 
         StyledTabBar {
             id: bar
+            anchors.top: sheetHeader.bottom
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.margins: 16
@@ -89,20 +154,10 @@ Item {
                 notationView: notationView.paintView
             }
         }
+
+        SeparatorLine {
+            visible: root.compact
+            anchors.top: parent.top
+        }
     }
-
-    NotationView {
-        id: notationView
-        name: "MainNotationView"
-
-        anchors.top: toolbars.bottom
-        anchors.left: leftPanel.right
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-
-        isNavigatorVisible: false
-        isBraillePanelVisible: false
-        isMainView: true
-    }
-
 }

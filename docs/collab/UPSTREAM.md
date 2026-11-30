@@ -46,3 +46,32 @@ Once the graft is set up, push with **`git --no-replace-objects push`**, so git 
 graft and can't try to upload upstream history. Never use `--follow-tags` (upstream tags point at
 upstream history). If a push ever tries to upload hundreds of MB, stop. Something pulled upstream
 history in (for example a merge that wasn't `--squash`).
+
+## Upstream commits ported by hand
+
+Changes copied from upstream MuseScore commits that are newer than our base (v4.7.7), so a merge
+that brings in those commits knows our version of the same change. All are on branch
+`web-experiment` (Nov 2026), all in MuseScore's web build (`src/web`), all from upstream `main`
+(none of them is in a 4.7.x release).
+
+| Upstream commit | What it does upstream | What we took |
+|---|---|---|
+| `ef1ca8deca` "Updated CMakeLists for web" | `src/web/appshell/CMakeLists.txt` from `declare_module` to `muse_create_module`; `SetupConfigure.cmake` concurrent options for wasm only | The `src/web/appshell/CMakeLists.txt` part, applied as is (`git apply`). Not the `SetupConfigure.cmake` part. |
+| `8dde257c0a` "web/appshell: remove obsolete ui actions, exclude unused models from build" | Deletes `applicationuiactions.*`, `applicationactioncontroller.*`; leaves `notationpagemodel` / `notationstatusbarmodel` out of the build | Only leaving the two models out of the build (and their `qmlRegisterType`). We **kept** `applicationuiactions` / `applicationactioncontroller` (4.7.7's menu still uses their actions). |
+| `fea88707a3` "web/appshell: use shared appshell interfaces and configuration" | Deletes the web copies of `iappshellconfiguration.h`, `appshelltypes.h`, `appshellconfiguration.*`, `istartupscenario.h`; compiles `src/appshell`'s instead | Same deletions and the same `APPSHELL_SRC_DIR` block, by hand (the patch didn't apply: upstream reformatted the license headers). Different: `StartupScenario::runOnSplashScreen()` returns `void` and `runAfterSplashScreen()` stays `void` (4.7.7's interface); upstream moved the promise to `runAfterSplashScreen`. |
+
+Not ported, on purpose (they depend on other upstream `main` work):
+- `b3f167a243` "move qml to qt_add_qml_module": we serve the web QML from `appshell.qrc` under
+  `/qt/qml/MuseScore/AppShell/platform/linux/` instead (see the COLLAB: note in its CMakeLists).
+  Upstream also renamed the main file to `platform/web/Main.qml` and moved the QML into
+  `qml/MuseScore/AppShell/`. Expect conflicts on every file in `src/web/appshell/qml`.
+- `9b0b6fcce0` "port app menu to commands", `8a95aad4a4` "shortcuts: set up the scopes in the app
+  shells", and upstream's later move of the web page to the dock window layout.
+
+**When a merge brings these in** (the first upstream release with upstream's reworked `src/web`):
+take upstream's `src/web` as a whole and drop ours, then check which of our own web fixes are still
+needed. `git grep -n "COLLAB:" -- src/web src/framework/*/internal/platform/web src/framework/audio/main/platform/web`
+lists them. Most exist only because 4.7.7's web code had drifted from 4.7.7's interfaces
+(`WebInteractive`, `WebAudioDriver`, `WebSoundFontController`, `WebApi`, the menu role name); upstream
+has probably fixed them its own way. Keep the Ploq-specific ones: no default sound font
+(`muapi.js` / `muimpl.js`), and whatever collab adds to the web page.

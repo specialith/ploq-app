@@ -21,7 +21,7 @@
  */
 #pragma once
 
-#include "istartupscenario.h"
+#include "appshell/internal/istartupscenario.h" // COLLAB: the shared desktop interface
 
 #include "global/modularity/ioc.h"
 #include "global/iinteractive.h"
@@ -42,7 +42,7 @@ public:
     const project::ProjectFile& startupScoreFile() const override;
     void setStartupScoreFile(const std::optional<project::ProjectFile>& file) override;
 
-    muse::async::Promise<muse::Ret> runOnSplashScreen() override;
+    void runOnSplashScreen() override; // COLLAB: 4.7.7 IStartupScenario
     void runAfterSplashScreen() override;
     bool startupCompleted() const override;
 
