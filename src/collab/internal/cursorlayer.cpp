@@ -112,6 +112,7 @@ void CursorLayer::setScore(Score* score)
     const bool othersPresent = m_othersPresent;
     clear();
     m_othersPresent = othersPresent;
+    m_layoutMode = -1;
 }
 
 void CursorLayer::setLocalColor(const QString& color)
@@ -155,23 +156,25 @@ void CursorLayer::updateIdentity(int id, Remote& r, const QJsonObject& msg)
 // Selections
 // ---------------------------------------------------------------------------
 
-void CursorLayer::sendSelection(const QJsonArray& outlines)
+void CursorLayer::sendSelection(const QJsonObject& fields)
 {
-    if (outlines == m_lastSentSelection) {
+    if (fields == m_lastSentSelection) {
         return; // unchanged: don't spam everyone
     }
-    m_lastSentSelection = outlines;
-    sendNow(QJsonObject {
-        { "type", "selection" },
-        { "outlines", outlines },
-        { "color", m_localColor },
-    });
+    m_lastSentSelection = fields;
+    QJsonObject msg = fields; // outlines, plus range or boxes (selectionrects.h)
+    msg.insert("type", "selection");
+    msg.insert("color", m_localColor);
+    sendNow(msg);
 }
 
 void CursorLayer::resendSelection()
 {
-    const QJsonArray last = m_lastSentSelection;
-    m_lastSentSelection = QJsonArray { QJsonValue("force") };
+    const QJsonObject last = m_lastSentSelection;
+    if (last.isEmpty()) {
+        return; // nothing sent yet: the next selection change sends it
+    }
+    m_lastSentSelection = QJsonObject { { "force", true } };
     sendSelection(last);
 }
 
@@ -184,6 +187,43 @@ void CursorLayer::onRemoteSelection(const QJsonObject& msg)
     Remote& r = m_remotes[id];
     updateIdentity(id, r, msg);
     r.selection.clear();
+    r.boxes.clear();
+    r.hasRange = false;
+    r.anchoredSelection = false;
+
+    // View-independent forms first (scoreanchor.h); outlines are what older apps send.
+    const QJsonArray range = msg.value("range").toArray();
+    if (range.size() == 4) {
+        bool ok = true;
+        for (int i = 0; i < 4; ++i) {
+            const double v = range.at(i).toDouble(-1);
+            ok = ok && range.at(i).isDouble() && v == std::floor(v) && v >= 0 && v <= 1e9;
+            r.range[i] = ok ? static_cast<int>(v) : 0;
+        }
+        if (ok && r.range[1] > r.range[0] && r.range[3] > r.range[2]) {
+            r.hasRange = true;
+            r.anchoredSelection = true;
+        }
+    }
+    if (!r.hasRange && msg.value("boxes").isArray()) {
+        r.anchoredSelection = true;
+        for (const QJsonValue& v : msg.value("boxes").toArray()) {
+            if (static_cast<int>(r.boxes.size()) >= MAX_REMOTE_OUTLINES) {
+                break;
+            }
+            const QJsonArray a = v.toArray();
+            ScoreAnchor spot;
+            if (a.size() != 6 || !readAnchor(a, 0, spot)) {
+                continue;
+            }
+            const double w = a.at(4).toDouble(-1), h = a.at(5).toDouble(-1);
+            if (!usableCoord(w) || !usableCoord(h) || w < 0 || h < 0) {
+                continue;
+            }
+            r.boxes.push_back({ spot, SizeF(w, h) });
+        }
+    }
+
     for (const QJsonValue& v : msg.value("outlines").toArray()) {
         if (static_cast<int>(r.selection.size()) >= MAX_REMOTE_OUTLINES) {
             break;
@@ -255,20 +295,29 @@ void CursorLayer::localMoved(const PointF& logicalPos)
         // First move of a batch: record it, send the batch CURSOR_BATCH_MS later.
         m_batchPage = pageIdx;
         m_batchStartT = t;
-        addSample(rel, t);
+        addSample(rel, logicalPos, t);
         m_batchTimer.start();
     } else if (t - m_lastSampleT >= SAMPLE_MS) {
-        addSample(rel, t);
+        addSample(rel, logicalPos, t);
     } else {
         // Too soon for a new point; keep it so the batch still ends where the mouse stopped.
         m_unsampledPos = rel;
+        m_unsampledCanvasPos = logicalPos;
         m_unsampledT = t;
         m_hasUnsampled = true;
     }
 }
 
-void CursorLayer::addSample(const PointF& rel, double t)
+void CursorLayer::addSample(const PointF& rel, const PointF& canvasPos, double t)
 {
+    // The same spot tied to the music, so it lands right in any view mode (scoreanchor.h).
+    ScoreAnchor spot = anchorAt(m_score, canvasPos);
+    if (!spot.valid()) {
+        spot.tick = -1;
+        spot.staff = m_batchPage;
+        spot.d = rel;
+    }
+    appendAnchor(m_batchAnchors, spot);
     m_batchPath.append(rel.x());
     m_batchPath.append(rel.y());
     m_batchPath.append(static_cast<int>(std::round(t - m_batchStartT)));
@@ -280,7 +329,7 @@ void CursorLayer::flushBatch()
 {
     m_batchTimer.stop();
     if (m_hasUnsampled) {
-        addSample(m_unsampledPos, m_unsampledT);
+        addSample(m_unsampledPos, m_unsampledCanvasPos, m_unsampledT);
     }
     if (m_batchPath.isEmpty()) {
         return;
@@ -288,19 +337,25 @@ void CursorLayer::flushBatch()
     const int n = m_batchPath.size();
     const PointF last(m_batchPath.at(n - 3).toDouble(), m_batchPath.at(n - 2).toDouble());
     // `x`/`y` = where the batch ends (what an older client shows); `path` =
-    // [x, y, ms since the batch started, ...] for a smooth replay.
-    sendNow(QJsonObject {
+    // [x, y, ms since the batch started, ...] for a smooth replay, on our page;
+    // `anchors` = the same points as [tick, staff, dx, dy, ...], for any view mode.
+    QJsonObject msg {
         { "type", "cursor" },
         { "page", m_batchPage },
         { "x", last.x() },
         { "y", last.y() },
         { "color", m_localColor },
         { "path", m_batchPath },
-    });
+    };
+    if (m_batchAnchors.size() == n / 3 * 4) {
+        msg.insert("anchors", m_batchAnchors);
+    }
+    sendNow(msg);
     m_lastSentPage = m_batchPage;
     m_lastSentPos = last;
     m_shownToOthers = true;
     m_batchPath = QJsonArray();
+    m_batchAnchors = QJsonArray();
     m_batchPage = -1;
 }
 
@@ -308,6 +363,7 @@ void CursorLayer::dropBatch()
 {
     m_batchTimer.stop();
     m_batchPath = QJsonArray();
+    m_batchAnchors = QJsonArray();
     m_batchPage = -1;
     m_hasUnsampled = false;
 }
@@ -380,13 +436,23 @@ void CursorLayer::onRemoteCursor(const QJsonObject& msg)
     if (!usableCoord(endX) || !usableCoord(endY)) {
         return;
     }
+    // A spot on their page (what apps before anchors send): right only if we're in the same view mode.
+    const auto onTheirPage = [page](double x, double y) {
+        ScoreAnchor a;
+        a.tick = -1;
+        a.staff = page;
+        a.d = PointF(x, y);
+        return a;
+    };
     const QJsonArray path = msg.value("path").toArray();
     if (path.size() < 3 || path.size() > MAX_PATH_POINTS * 3) {
         // Older client (or a path no app sends): just the latest spot.
         r.queue.clear();
-        moveRemoteTo(r, page, PointF(endX, endY));
+        moveRemoteTo(r, onTheirPage(endX, endY));
         return;
     }
+    const QJsonArray anchors = msg.value("anchors").toArray();
+    const bool anchored = anchors.size() == path.size() / 3 * 4;
 
     // Replay the path with its original timing, right after the previous batch
     // (which arrived ~CURSOR_BATCH_MS ago and should be just finishing).
@@ -395,7 +461,7 @@ void CursorLayer::onRemoteCursor(const QJsonObject& msg)
     if (base - now > MAX_BACKLOG_MS) {
         // Fallen behind (network hiccup): jump to the end of what's queued.
         while (!r.queue.empty()) {
-            moveRemoteTo(r, r.queue.front().page, r.queue.front().pos);
+            moveRemoteTo(r, r.queue.front().spot);
             r.queue.pop_front();
         }
         base = now;
@@ -411,11 +477,15 @@ void CursorLayer::onRemoteCursor(const QJsonObject& msg)
         }
         last = std::clamp(offset, last, MAX_PATH_MS);
         const double at = base + last;
-        r.queue.push_back({ page, PointF(x, y), at });
+        ScoreAnchor spot;
+        if (!anchored || !readAnchor(anchors, i / 3 * 4, spot)) {
+            spot = onTheirPage(x, y);
+        }
+        r.queue.push_back({ spot, at });
         r.queueEnd = at;
     }
     while (r.queue.size() > MAX_QUEUED_POINTS) {
-        moveRemoteTo(r, r.queue.front().page, r.queue.front().pos);
+        moveRemoteTo(r, r.queue.front().spot);
         r.queue.pop_front();
     }
     playDue(r, now);
@@ -425,7 +495,7 @@ void CursorLayer::onRemoteCursor(const QJsonObject& msg)
 void CursorLayer::playDue(Remote& r, double now)
 {
     while (!r.queue.empty() && r.queue.front().at <= now) {
-        moveRemoteTo(r, r.queue.front().page, r.queue.front().pos);
+        moveRemoteTo(r, r.queue.front().spot);
         r.queue.pop_front();
     }
     if (r.queue.empty() && r.hideAfterQueue) {
@@ -436,8 +506,14 @@ void CursorLayer::playDue(Remote& r, double now)
     }
 }
 
-void CursorLayer::moveRemoteTo(Remote& r, int page, const PointF& pos)
+void CursorLayer::moveRemoteTo(Remote& r, const ScoreAnchor& spot)
 {
+    int page = -1;
+    PointF pos;
+    if (!resolveAnchor(m_score, spot, page, pos)) {
+        return; // not in our layout (a page we don't have): keep showing the last spot
+    }
+    r.spot = spot;
     const QRectF before = r.drawnRect.isEmpty() ? rectFor(r) : r.drawnRect;
     const bool wasShowing = !r.hidden && r.drawnPage >= 0 && r.opacity > 0.0;
 
@@ -462,6 +538,45 @@ void CursorLayer::moveRemoteTo(Remote& r, int page, const PointF& pos)
         markDirty(rectFor(r));
     }
     startAnimation();
+}
+
+void CursorLayer::relocateRemotes()
+{
+    for (auto& pair : m_remotes) {
+        Remote& r = pair.second;
+        int page = -1;
+        PointF pos;
+        if (r.spot.valid() && resolveAnchor(m_score, r.spot, page, pos)) {
+            r.page = page;
+            r.pos = pos;
+            r.drawnPage = page; // snap: gliding across a whole new layout would look odd
+            r.drawnPos = pos;
+        } else {
+            r.page = -1;
+            r.drawnPage = -1;
+        }
+        r.drawnRect = QRectF();
+    }
+    markAllDirty();
+}
+
+std::vector<std::pair<int, RectF> > CursorLayer::selectionBoxes(const Remote& r) const
+{
+    if (!r.anchoredSelection) {
+        return r.selection; // an older app: boxes on its pages
+    }
+    if (r.hasRange) {
+        return rangeBoxes(m_score, r.range[0], r.range[1], r.range[2], r.range[3]);
+    }
+    std::vector<std::pair<int, RectF> > out;
+    for (const auto& [spot, size] : r.boxes) {
+        int page = -1;
+        PointF pos;
+        if (resolveAnchor(m_score, spot, page, pos)) {
+            out.push_back({ page, RectF(pos.x(), pos.y(), size.width(), size.height()) });
+        }
+    }
+    return out;
 }
 
 void CursorLayer::startAnimation()
@@ -664,6 +779,15 @@ void CursorLayer::paint(Painter* painter, QQuickPaintedItem* view)
         return;
     }
 
+    // Our view mode changed (page <-> continuous): the same music is somewhere else now.
+    if (const int mode = static_cast<int>(m_score->layoutMode()); mode != m_layoutMode) {
+        const bool changed = m_layoutMode >= 0;
+        m_layoutMode = mode;
+        if (changed) {
+            relocateRemotes();
+        }
+    }
+
     const std::vector<Page*>& pages = m_score->pages();
     const double s = m_lastDpr;
 
@@ -690,14 +814,15 @@ void CursorLayer::paint(Painter* painter, QQuickPaintedItem* view)
     // scale with zoom (they outline music), the border stays 2px.
     for (const auto& pair : m_remotes) {
         const Remote& r = pair.second;
-        if (r.selection.empty()) {
+        const std::vector<std::pair<int, RectF> > boxes = selectionBoxes(r);
+        if (boxes.empty()) {
             continue;
         }
         Color fill = r.color;
         fill.setAlpha(60);
         PointF firstBoxTopLeft;
         bool haveFirst = false;
-        for (const auto& [pageIdx, rel] : r.selection) {
+        for (const auto& [pageIdx, rel] : boxes) {
             if (pageIdx < 0 || static_cast<size_t>(pageIdx) >= pages.size()) {
                 continue;
             }

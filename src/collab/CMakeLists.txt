@@ -24,6 +24,8 @@ target_sources(collab PRIVATE
     internal/cursorlayer.h
     internal/measurexml.cpp
     internal/measurexml.h
+    internal/scoreanchor.cpp
+    internal/scoreanchor.h
     internal/selectionrects.cpp
     internal/selectionrects.h
     internal/sharecontroller.cpp

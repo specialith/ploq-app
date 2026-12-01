@@ -88,7 +88,7 @@ AppWindow {
         }
     }
 
-    // Toolbar row: Back to Ploq | Parts  Mixer  Share ............ playback controls
+    // Toolbar row: Back to Ploq | Parts  Mixer  Share ............ playback controls | Page view
     Item {
         id: toolBarRow
         visible: !root.compact
@@ -123,9 +123,35 @@ AppWindow {
 
         PlaybackToolBar {
             anchors.left: leftTools.right
-            anchors.right: parent.right
+            anchors.right: viewModeSeparator.left
             anchors.leftMargin: 16
             anchors.verticalCenter: parent.verticalCenter
+        }
+
+        // Page / continuous view: the desktop has this in its status bar, which the page doesn't have.
+        SeparatorLine {
+            id: viewModeSeparator
+            orientation: Qt.Vertical
+            anchors.right: viewModeControl.left
+            anchors.rightMargin: 6
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.topMargin: 10
+            anchors.bottomMargin: 10
+        }
+
+        ViewModeControl {
+            id: viewModeControl
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+
+            currentViewMode: shell.currentViewMode
+            availableViewModeList: shell.availableViewModes
+
+            onChangeCurrentViewModeRequested: function(newViewMode) {
+                shell.setViewMode(newViewMode)
+            }
         }
     }
 
@@ -374,7 +400,9 @@ AppWindow {
                 model: [
                     { text: qsTrc("appshell", "Palettes & properties"), act: "sheet" },
                     { text: qsTrc("appshell", "Parts"), act: "parts" },
-                    { text: qsTrc("appshell", "Mixer"), act: "toggle-mixer" }
+                    { text: qsTrc("appshell", "Mixer"), act: "toggle-mixer" },
+                    // A switch: on = continuous view (one long line), off = page view.
+                    { text: qsTrc("appshell", "Continuous view"), act: "toggle-continuous", toggle: true }
                 ]
                 delegate: Rectangle {
                     id: moreItem
@@ -392,6 +420,15 @@ AppWindow {
                         font: ui.theme.largeBodyFont
                     }
 
+                    // The switch's state, at the right edge
+                    StyledIconLabel {
+                        visible: Boolean(moreItem.modelData.toggle) && shell.continuousView
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconCode: IconCode.TICK_RIGHT_ANGLE
+                    }
+
                     MouseArea {
                         id: moreTap
                         anchors.fill: parent
@@ -399,6 +436,8 @@ AppWindow {
                             moreMenu.visible = false
                             if (moreItem.modelData.act === "sheet") {
                                 notationFrame.sheetOpen = true
+                            } else if (moreItem.modelData.act === "toggle-continuous") {
+                                shell.setViewMode(shell.continuousView ? "view-mode-page" : "view-mode-continuous")
                             } else {
                                 shell.dispatch(moreItem.modelData.act)
                             }

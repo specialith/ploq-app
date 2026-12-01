@@ -4,8 +4,12 @@
  * Collab fork — share what each person has selected.
  */
 #include "selectionrects.h"
+#include "scoreanchor.h"
 
+#include <cmath>
 #include <map>
+
+#include <QJsonArray>
 
 #include "engraving/dom/engravingitem.h"
 #include "engraving/dom/page.h"
@@ -27,15 +31,33 @@ static void addOutline(QJsonArray& out, const Score* score, const Page* page, co
     out.append(QJsonArray { static_cast<int>(score->pageIdx(page)), r.x(), r.y(), r.width(), r.height() });
 }
 
-QJsonArray selectionOutlines(const Score* score)
+//! An item's box anchored to the music: top-left corner as an anchor, then width and height.
+static void addBox(QJsonArray& out, const Score* score, const EngravingItem* e, const RectF& canvasRect)
 {
-    QJsonArray out;
+    if (canvasRect.isEmpty()) {
+        return;
+    }
+    const EngravingItem* sys = e->findAncestor(ElementType::SYSTEM);
+    const ScoreAnchor a = anchorAt(score, canvasRect.topLeft(), sys ? toSystem(sys) : nullptr);
+    if (!a.valid()) {
+        return;
+    }
+    QJsonArray box;
+    appendAnchor(box, a);
+    box.append(std::round(canvasRect.width() * 10) / 10);
+    box.append(std::round(canvasRect.height() * 10) / 10);
+    out.append(box);
+}
+
+QJsonObject selectionFields(const Score* score)
+{
+    QJsonArray outlines;
     if (!score) {
-        return out;
+        return QJsonObject { { "outlines", outlines } };
     }
     const Selection& sel = score->selection();
     if (sel.isNone()) {
-        return out;
+        return QJsonObject { { "outlines", outlines }, { "boxes", QJsonArray() } };
     }
 
     if (sel.isRange()) {
@@ -51,18 +73,23 @@ QJsonArray selectionOutlines(const Score* score)
             r = r.isEmpty() ? er : r.united(er);
         }
         for (const auto& pair : perSystem) {
-            addOutline(out, score, pair.first->page(), pair.second);
+            addOutline(outlines, score, pair.first->page(), pair.second);
         }
-        return out;
+        const QJsonArray range { sel.tickStart().ticks(), sel.tickEnd().ticks(),
+                                 static_cast<int>(sel.staffStart()), static_cast<int>(sel.staffEnd()) };
+        return QJsonObject { { "outlines", outlines }, { "range", range } };
     }
 
+    QJsonArray boxes;
     for (const EngravingItem* e : sel.elements()) {
-        if (static_cast<size_t>(out.size()) >= MAX_OUTLINES) {
+        if (static_cast<size_t>(outlines.size()) >= MAX_OUTLINES) {
             break;
         }
         const EngravingItem* page = e->findAncestor(ElementType::PAGE);
-        addOutline(out, score, page ? toPage(page) : nullptr, e->canvasBoundingRect());
+        const RectF r = e->canvasBoundingRect();
+        addOutline(outlines, score, page ? toPage(page) : nullptr, r);
+        addBox(boxes, score, e, r);
     }
-    return out;
+    return QJsonObject { { "outlines", outlines }, { "boxes", boxes } };
 }
 }

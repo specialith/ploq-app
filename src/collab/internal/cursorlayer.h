@@ -3,10 +3,12 @@
  *
  * Collab fork — live cursors (Phase 4).
  *
- * Cursors travel as a spot on the score — page number + position on that
- * page, in score units — never screen pixels, so they line up whatever each
- * person's zoom, scroll or page arrangement. Each side converts back through
- * its own zoom/scroll when drawing.
+ * Cursors travel as a spot on the music — a chord/rest column and a staff plus
+ * an offset, in score units (scoreanchor.h) — never screen pixels, so they line
+ * up whatever each person's zoom, scroll or view mode (page / continuous). Each
+ * side finds that spot in its own layout, then converts through its own
+ * zoom/scroll when drawing. Messages also carry page number + position on that
+ * page for apps from before anchors (right only in the same view mode).
  *
  * Performance: a cursor move repaints only the small strips where that
  * cursor was and now is (QQuickPaintedItem::update(rect)), never the whole
@@ -32,6 +34,8 @@
 #include "draw/types/geometry.h"
 #include "draw/types/transform.h"
 #include "global/types/color.h"
+
+#include "scoreanchor.h"
 
 namespace mu::engraving {
 class Score;
@@ -61,8 +65,8 @@ public:
     //! palette colour picked by `seed`. Blue is MuseScore's own selection colour.
     static QString safeColor(const QString& wanted, qint64 seed);
 
-    // Local selection (outlines from selectionOutlines()); sent only if changed.
-    void sendSelection(const QJsonArray& outlines);
+    // Local selection (fields from selectionFields()); sent only if changed.
+    void sendSelection(const QJsonObject& fields);
     void resendSelection(); // e.g. after reconnecting
 
 
@@ -76,16 +80,16 @@ public:
 
 private:
     struct Waypoint {
-        int page = -1;
-        muse::PointF pos;
+        ScoreAnchor spot;
         double at = 0.0; // when to move there, ms on m_clock
     };
 
     struct Remote {
         QString name;
         muse::Color color;
+        ScoreAnchor spot;     // latest spot received (found again in our layout when our view mode changes)
         int page = -1;
-        muse::PointF pos;     // latest position received: relative to the page's top-left, score units
+        muse::PointF pos;     // `spot` in our layout: relative to the page's top-left, score units
         int drawnPage = -1;
         muse::PointF drawnPos; // where it's drawn now: glides toward `pos` each frame
         double opacity = 0.0;  // fades to 0 after IDLE_FADE_AFTER_MS without movement
@@ -94,6 +98,12 @@ private:
         QRectF drawnRect;     // where it was last painted, canvas item coords
         double tagWidth = 160; // name tag size in item coords (measured at paint)
         double tagHeight = 22;
+        // Their selection, as sent: a range, anchored boxes, or (apps from before anchors) page outlines.
+        // Drawn through our current layout each paint, so it follows our view mode and edits.
+        bool anchoredSelection = false; // a range or boxes came: the outlines are only for older apps
+        bool hasRange = false;
+        int range[4] = { 0, 0, 0, 0 }; // startTick, endTick, staffStart, staffEnd
+        std::vector<std::pair<ScoreAnchor, muse::SizeF> > boxes;
         std::vector<std::pair<int, muse::RectF> > selection; // page index, box relative to page
         std::deque<Waypoint> queue; // their recorded path, replayed with its original timing
         double queueEnd = 0.0;      // when the last queued point plays
@@ -101,13 +111,17 @@ private:
     };
 
     void sendNow(const QJsonObject& msg);
-    void addSample(const muse::PointF& rel, double t);
+    void addSample(const muse::PointF& rel, const muse::PointF& canvasPos, double t);
     void flushBatch(); // send the recorded path now
     void dropBatch();  // forget it (nobody to send it to)
     //! Play the queued path points that are due; hide if it was their last.
     void playDue(Remote& r, double now);
     //! Point `r` at a new spot: glides there, or snaps if it's far / another page.
-    void moveRemoteTo(Remote& r, int page, const muse::PointF& pos);
+    void moveRemoteTo(Remote& r, const ScoreAnchor& spot);
+    //! Our view mode changed: find everyone's cursor again in the new layout.
+    void relocateRemotes();
+    //! `r`'s selection boxes in our current layout: page index, box relative to the page.
+    std::vector<std::pair<int, muse::RectF> > selectionBoxes(const Remote& r) const;
     void updateIdentity(int id, Remote& r, const QJsonObject& msg);
 
     //! Where `r` would be drawn now, in canvas item coordinates (empty if unknown).
@@ -132,7 +146,9 @@ private:
     int m_batchPage = -1;
     double m_batchStartT = 0.0;
     double m_lastSampleT = 0.0;
+    QJsonArray m_batchAnchors; // the same points as anchors: tick, staff, dx, dy, repeated
     muse::PointF m_unsampledPos; // latest move too soon after the last point
+    muse::PointF m_unsampledCanvasPos;
     double m_unsampledT = 0.0;
     bool m_hasUnsampled = false;
     int m_lastSentPage = -1;
@@ -148,7 +164,8 @@ private:
     qint64 m_fpsWindowStart = 0;
 
     std::map<int, Remote> m_remotes; // by server client id
-    QJsonArray m_lastSentSelection;
+    QJsonObject m_lastSentSelection;
+    int m_layoutMode = -1; // our view mode at the last paint (engraving::LayoutMode)
 
     // From the last paint: score units → painter coords, and the canvas's
     // device pixel ratio (painter coords = item coords × dpr).

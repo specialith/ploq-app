@@ -1633,7 +1633,7 @@ void CollabSyncService::sendSelection()
     if (m_applyingRemote) {
         return;
     }
-    m_cursors.sendSelection(selectionOutlines(m_masterNotation->masterScore()));
+    m_cursors.sendSelection(selectionFields(m_masterNotation->masterScore()));
 }
 
 void CollabSyncService::onLocalChanges(const notation::ScoreChanges& changes)

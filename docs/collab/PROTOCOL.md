@@ -18,8 +18,17 @@ Servers:
 | `edit` | client → server | an edit, undo or redo finishes | `editId`, `tickFrom`, `tickTo`, `staffFrom`, `staffTo`, `xml`, `sentAtMs`, `structSeq`, `baseSeq` |
 | `edit` | server → others | forwarded | same + `seq` (server order), `from` (client id), `name` |
 | `ack` | server → sender | edit accepted | `seq`, `editId` |
-| `cursor` | client → others (relayed) | batched, about twice a second | `page`, `x`, `y` (page-relative score units), `color`, `path: [x, y, ms, …]` (≤ 64 points, times in order, ≤ 2 s); or `hidden` |
-| `selection` | client → others | selection changes | `outlines: [[page, x, y, w, h], …]` (≤ 300), `color` |
+| `cursor` | client → others (relayed) | batched, about twice a second | `page`, `x`, `y` (page-relative score units), `color`, `path: [x, y, ms, …]` (≤ 64 points, times in order, ≤ 2 s), `anchors: [tick, staff, x, y, …]` (one per path point, see below); or `hidden` |
+| `selection` | client → others | selection changes | `outlines: [[page, x, y, w, h], …]` (≤ 300), `color`, and `range: [startTick, endTick, staffStart, staffEnd]` (a range selection) or `boxes: [[tick, staff, x, y, w, h], …]` (≤ 300, one per selected item) |
+
+**Anchors** (since the app after 1.0.10): page coordinates only line up for people in the same view mode
+(page view and continuous view put the same music on different pages and lines), so cursors and selections
+also travel tied to the music. An anchor is `[tick, staff, x, y]`: the chord/rest column at `tick` (ticks, 480
+a quarter note), a staff index, `x` = how far along from that column to the next one on the line (0 = on it,
+negative = before it; a fraction, so it scales with each layout's spacing) and `y` = score units below the
+staff's top line. `tick` −1 means no music near the spot: `staff` is then a page index and `x`, `y` a spot on
+it. Receivers find each anchor in their own layout (`src/collab/internal/scoreanchor.cpp`) and fall back to
+`page`/`x`/`y` and `outlines` from apps that send no anchors.
 | `edit-rejected` | server → sender | `slow down` (rate limit: send again), `too big` (over 1.8 million characters stored: send the whole score as `structure`), or too many edits stored without a fresh snapshot | `editId`, `reason` |
 | `snapshot-put` | client → server | joining an empty room; when asked | `baseSeq`, `title`, `data` (base64 .mscz) |
 | `snapshot-saved` / `snapshot-refused` | server → sender | reply | `baseSeq` |
