@@ -18,8 +18,9 @@ collaboration module added. It is not affiliated with or endorsed by Muse Group.
   `UPSTREAM.md` (what changed in MuseScore's own files).
 - `tools/collab/`: the Windows build wrapper, the installer and update tools.
 
-The server Ploq connects to is **[ploq-server](https://github.com/specialith/ploq-server)**, a
-Cloudflare Worker. ploq.app runs one for everyone, and you can run your own.
+The server Ploq connects to is ploq.app's. Its core is public as
+**[ploq-server](https://github.com/specialith/ploq-server)** (a Cloudflare Worker), so you can see how
+the sync works.
 
 ## Build it (Windows)
 
@@ -43,15 +44,15 @@ For a release build and the installer, see `tools/collab/installer/README.md`. O
 build the same way as MuseScore Studio; see MuseScore's
 [developer documentation](https://github.com/musescore/MuseScore/wiki).
 
-## Use your own server
+## Try it against a local server
 
-Ploq uses ploq.app's server unless the `COLLAB_SERVER` environment variable says otherwise:
+Ploq uses ploq.app's server unless the `COLLAB_SERVER` environment variable says otherwise.
+Development builds stay offline unless it's set. To watch the sync on your own computer, run
+ploq-server locally (`npm run dev`, see its README) and start Ploq with:
 
 ```
-setx COLLAB_SERVER "https://ploq-server.your-name.workers.dev"
+set COLLAB_SERVER=http://127.0.0.1:8799
 ```
-
-then restart Ploq. Development builds stay offline unless `COLLAB_SERVER` is set.
 
 ## Help
 

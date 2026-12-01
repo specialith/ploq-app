@@ -5,8 +5,8 @@ and everything (layout, drawing, editing, undo) runs in the browser tab. The ser
 people in with its website's cookie, stores the score and runs the room that keeps everyone in sync, so a browser tab
 and a desktop Ploq can edit the same score live.
 
-The editor always talks to the server that served its page (`location.origin`). Nothing is hard-coded: put a build on
-your own [ploq-server](https://github.com/specialith/ploq-server) and it works with that server only.
+The editor always talks to the server that served its page (`location.origin`). Nothing is hard-coded: a build
+uploaded to a local [ploq-server](https://github.com/specialith/ploq-server) works with that server only.
 
 Not there yet: playback (no sound font is loaded), opening or saving files on your computer (the score comes from and
 goes back to the server).
@@ -39,18 +39,18 @@ collaboration. That one is only for trying the web build, and it can't open scor
 `serve.mjs` serves a build locally (`node tools/collab/web/serve.mjs <dir>`) for looking at the plain build. The
 collaborative editor needs a ploq-server around it (below).
 
-## Put it on your ploq-server
+## Try it with a local ploq-server
 
-Your server's `wrangler.jsonc` binds an R2 bucket as `EDITOR` (`ploq-editor`). It's created on deploy. From your
-ploq-server checkout:
+Run [ploq-server](https://github.com/specialith/ploq-server) on your computer (`npm run migrate:local`, then
+`npm run dev`: http://127.0.0.1:8799), and from that checkout upload the build to its local `EDITOR` bucket:
 
 ```sh
-node scripts/editor-upload.mjs <path to build.artifacts> <version>
+node scripts/editor-upload.mjs <path to build.artifacts> <version> --local --persist-to .wrangler/local
 ```
 
 `<version>` is any name you like (`2026.12.01-1`). The script compresses each file, uploads it under that version,
 then points `editor/current.json` at it, so open pages switch only once every file is there. Uploading a new editor
-doesn't need a deploy. Add `--local` to upload to `npm run dev`'s local bucket instead.
+doesn't need a restart.
 
 After that, `/compose/<projectId>` opens scores in the browser, and invite pages offer "Open in browser". A server
 without an uploaded editor answers 404 there and simply doesn't offer it.
