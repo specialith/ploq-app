@@ -6,8 +6,15 @@ commit (2012) contains `test/ntest/core`, a 105 MB file, and GitHub rejects file
 (A public GitHub *fork* of musescore/MuseScore wouldn't have this problem, but forks of public
 repos can't be private.)
 
-To merge a MuseScore release, tell your local git that the base commit really is upstream v4.7.7.
-Then merge "squashed", so no upstream history (and no 105 MB file) gets pushed.
+Releases merged since then, each as one squashed commit named "Merge MuseScore Studio vX.Y.Z (squashed)":
+
+| Release | Merged |
+|---|---|
+| v4.7.8 | 2026-12-12 (no conflicts) |
+
+To merge a MuseScore release, tell your local git that the base commit really is upstream v4.7.7,
+and that each of those merge commits contains its release. Then merge "squashed", so no upstream
+history (and no 105 MB file) gets pushed.
 
 ## One-time setup in a clone
 
@@ -17,9 +24,18 @@ git fetch upstream --tags
 # The base commit is the first commit on main:
 BASE=$(git rev-list --max-parents=0 main)
 git replace --graft "$BASE" v4.7.7
+# Each release merge gets its release as a second parent:
+git log --format='%H %s' --grep='^Merge MuseScore Studio v[0-9.]* (squashed)$' main |
+while read sha _ _ _ tag _; do git replace --graft "$sha" "$sha^" "$tag"; done
 ```
 
 `git replace` is local only: it isn't pushed, and it only changes how *your* git sees history.
+
+If git says `unable to read <sha>` for an upstream file, an earlier fetch left objects out (seen
+2026-12-12: 21 were missing behind `upstream/4.7`). Delete the upstream refs that reach them and fetch
+again from a tag that is whole: `git update-ref -d refs/remotes/upstream/4.7`, then
+`git fetch --negotiation-tip=v4.7.7 --no-tags upstream "+refs/heads/4.7:refs/remotes/upstream/4.7"`.
+`git rev-list --objects --missing=print v4.7.7..upstream/4.7` lists what is missing (lines starting `?`).
 
 ## Merging a release (e.g. v4.8.0)
 
@@ -49,10 +65,10 @@ history in (for example a merge that wasn't `--squash`).
 
 ## Upstream commits ported by hand
 
-Changes copied from upstream MuseScore commits that are newer than our base (v4.7.7), so a merge
-that brings in those commits knows our version of the same change. All are on branch
+Changes copied from upstream MuseScore commits that are in no release we've merged (latest: v4.7.8),
+so a merge that brings in those commits knows our version of the same change. All came in on branch
 `web-experiment` (Nov 2026), all in MuseScore's web build (`src/web`), all from upstream `main`
-(none of them is in a 4.7.x release).
+(none of them is in a 4.7.x release, 4.7.8 included: it doesn't touch `src/web`).
 
 | Upstream commit | What it does upstream | What we took |
 |---|---|---|

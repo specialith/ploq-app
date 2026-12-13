@@ -31,7 +31,7 @@ Then:
     powershell -ExecutionPolicy Bypass -File tools\collab\installer\build_installer.ps1
 
 Output: `builds\installer\Ploq-<version>.msi`. The version comes from `src\collab\PLOQ_VERSION`
-(Ploq's own number; MuseScore's 4.7.7 stays inside for score files).
+(Ploq's own number; MuseScore's 4.7.8 stays inside for score files).
 
 ## Publishing an update
 
